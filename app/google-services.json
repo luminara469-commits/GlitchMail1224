@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "177235702391",
+    "project_id": "glitch-email",
+    "storage_bucket": "glitch-email.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:177235702391:android:7127aff73a9559df3e4c72",
+        "android_client_info": {
+          "package_name": "com.glitchmods.glitchmail"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyClVeiLc2yS-lo9a5p2Gh5MgDZKKCqKNTU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
