@@ -1,0 +1,65 @@
+name: Build Apple iOS (IPA & XCArchive)
+# UNIVERSAL MOBILE APP FACTORY — KHUSUS IOS NATIVE (IPA & XCARCHIVE)
+# BY: FAIZ_FAHMI_ID
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_configuration:
+        description: 'Pilih konfigurasi build (Release / Debug)'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build-apple-ios:
+    name: Build Apple iOS (IPA & XCArchive)
+    runs-on: macos-14
+    steps:
+      - name: 1. Checkout Repositori
+        uses: actions/checkout@v4
+
+      - name: 2. Konfigurasi Lingkungan macOS & Xcode 15+
+        run: |
+          echo "=== 1. MEMERIKSA VERSI XCODE & SDK IPHONEOS ==="
+          xcodebuild -version
+          xcrun --show-sdk-path --sdk iphoneos
+
+      - name: 3. Verifikasi Struktur Proyek iOS
+        run: |
+          echo "=== 2. MEMERIKSA BERKAS PROYEK IOS ==="
+          ls -la iosApp/
+          ls -la iosApp/*.xcodeproj/
+          xcodebuild -list -project iosApp/*.xcodeproj
+
+      - name: 4. Kompilasi & Perakitan iOS Native (IPA & XCArchive)
+        env:
+          BUILD_CONFIGURATION: ${{ github.event.inputs.build_configuration || 'Release' }}
+        run: |
+          chmod +x scripts/build_ios.sh
+          bash scripts/build_ios.sh DOWNLOAD
+
+      - name: 5. Buat Laporan Status Build Resmi
+        run: |
+          chmod +x scripts/generate_build_report.sh 2>/dev/null || true
+          bash scripts/generate_build_report.sh DOWNLOAD > DOWNLOAD/07_LAPORAN_BUILD_IOS.md
+          cat DOWNLOAD/07_LAPORAN_BUILD_IOS.md
+
+      - name: 6. Unggah Artefak Khusus iOS (IPA & XCArchive)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOWNLOAD-IOS-DISTRIBUTION
+          path: |
+            DOWNLOAD/03_IOS_IPA/
+            DOWNLOAD/04_IOS_ARCHIVE/
+            DOWNLOAD/07_LAPORAN_BUILD_IOS.md
+          retention-days: 14
