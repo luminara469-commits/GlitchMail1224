@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Bell,
   BookOpen,
   Calendar,
@@ -13,7 +14,6 @@ import {
   Moon,
   Send,
   ShieldCheck,
-  SwapHoriz,
   Tag,
   Target,
   Trophy,
@@ -586,7 +586,7 @@ export const ProfileScreen: React.FC = () => {
       : { icon: MessageSquare, tone: 'blue', label: 'Live Chat', onClick: () => vm.open('MemberChat') },
     { icon: Moon, tone: 'slate', label: 'Tema', onClick: () => setShowTheme(true) },
     ...(myViews.length > 1
-      ? [{ icon: SwapHoriz, tone: 'violet' as const, label: 'Tampilan', onClick: () => setShowViews(true) }]
+      ? [{ icon: ArrowLeftRight, tone: 'violet' as const, label: 'Tampilan', onClick: () => setShowViews(true) }]
       : []),
   ];
 
