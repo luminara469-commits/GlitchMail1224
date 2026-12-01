@@ -7,7 +7,7 @@ Dokumen ini menjelaskan metode penandatanganan berkas iOS pada pipeline CI/CD se
 
 ## 1. Mode Cloud CI/CD (Tanpa Sertifikat Berbayar)
 
-Pipeline `.github/workflows/build-ios.yml` dan `scripts/build_ios.sh` dirancang untuk berjalan sukses di runner `macos-14` tanpa memerlukan akun Apple Developer Program ($99/tahun) dengan parameter berikut:
+Pipeline `.github/workflows/build-ios.yml` dan `scripts/build_ios.sh` dirancang untuk berjalan sukses di runner `macos-latest` tanpa memerlukan akun Apple Developer Program ($99/tahun) dengan parameter berikut:
 
 ```text
 CODE_SIGN_IDENTITY="-"

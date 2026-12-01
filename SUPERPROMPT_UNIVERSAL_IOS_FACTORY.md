@@ -43,7 +43,7 @@ Setiap proyek hasil ekspansi wajib memiliki struktur berikut:
 
 ## 3. Pipeline Cloud GitHub Actions & Artefak
 
-- Workflow: `.github/workflows/build-ios.yml` (runner `macos-14`)
+- Workflow: `.github/workflows/build-ios.yml` (runner `macos-latest`)
 - Skrip Build: `scripts/build_ios.sh`
 - Skrip Laporan: `scripts/generate_build_report.sh`
 - Output Artefak:

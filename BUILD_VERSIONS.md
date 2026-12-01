@@ -28,5 +28,5 @@ Dokumen ini mencatat sinkronisasi identitas, versi, dan artefak rilis antara pla
   - Dukungan Google OAuth (`ASWebAuthenticationSession`), Live Chat (teks, gambar, audio via `AVFoundation`), `.gmb` import/export, Staff Hub, dan Dynamic Native Panel (`api/panel.php`).
   - Ikon universal `1024x1024` (`AppIcon-1024.png`) dan warna aksen sRGB (`AccentColor`).
 - **Cloud Automation (`.github/workflows/build-ios.yml` & `scripts/`):**
-  - Pipeline resmi `macos-14` menghasilkan `DOWNLOAD/03_IOS_IPA/GlitchMail.ipa`, `DOWNLOAD/04_IOS_ARCHIVE/GlitchMail.xcarchive.zip`, dan `DOWNLOAD/07_LAPORAN_BUILD_IOS.md`.
+  - Pipeline resmi `macos-latest` menghasilkan `DOWNLOAD/03_IOS_IPA/GlitchMail.ipa`, `DOWNLOAD/04_IOS_ARCHIVE/GlitchMail.xcarchive.zip`, dan `DOWNLOAD/07_LAPORAN_BUILD_IOS.md`.
 - **Oleh:** `FAIZ_FAHMI_ID`.

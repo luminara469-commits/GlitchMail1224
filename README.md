@@ -30,7 +30,7 @@ Repositori resmi **Glitch Mail** lintas platform (Android Kotlin Jetpack Compose
 - `iosApp/` — Modul Apple iOS Native (`GlitchMail.xcodeproj`, `GlitchMailApp.swift`, `ContentView.swift`, `Info.plist`, `Assets.xcassets`, `ExportOptions.plist`).
 - `scripts/build_ios.sh` — Skrip kompilasi `xcodebuild`, perakitan `.xcarchive`, dan pengemasan `.ipa`.
 - `scripts/generate_build_report.sh` — Pembuat laporan status build Markdown (`DOWNLOAD/07_LAPORAN_BUILD_IOS.md`).
-- `.github/workflows/build-ios.yml` — Alur CI/CD GitHub Actions pada runner `macos-14`.
+- `.github/workflows/build-ios.yml` — Alur CI/CD GitHub Actions pada runner `macos-latest`.
 
 ---
 
