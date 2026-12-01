@@ -732,6 +732,7 @@ func urlEncode(_ s: String) -> String {
     s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
 }
 
+@MainActor
 func copyToClipboard(_ text: String, vm: AppViewModel? = nil) {
     UIPasteboard.general.string = text
     vm?.showToast("Disalin.")
@@ -4052,6 +4053,7 @@ struct ProfileScreen: View {
         let u = h?.optObj("user")
         let role = u?.optString("role") ?? "member"
         let myViews = u?.strs("views") ?? []
+        let authToken = vm.authToken()
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -4060,7 +4062,7 @@ struct ProfileScreen: View {
                         HStack(spacing: 14) {
                             PhotosPicker(selection: $pickedAvatar, matching: .images) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    AvatarView(name: u.optString("name"), url: u.str("avatar_url"), token: vm.authToken(), size: 64)
+                                    AvatarView(name: u.optString("name"), url: u.str("avatar_url"), token: authToken, size: 64)
                                     ZStack {
                                         Circle().fill(GM.card(dark))
                                         Circle().fill(GM.brand(dark)).padding(2)
