@@ -15,8 +15,8 @@ import CryptoKit
 
 enum GMConfig {
     static let baseURL = "https://glitchmods.com/Setoremail/"
-    static let versionCode = "3"
-    static let versionName = "3.0"
+    static let versionCode = "4"
+    static let versionName = "4.0"
     static let bundleId = "com.glitchmods.glitchmail"
     static let callbackScheme = "glitchmail"
 }
