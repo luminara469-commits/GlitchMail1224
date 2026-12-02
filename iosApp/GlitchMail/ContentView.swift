@@ -803,22 +803,30 @@ enum GMHaptic {
     }
 }
 
-@MainActor
 final class GMFontLoader: ObservableObject {
     static let shared = GMFontLoader()
     @Published private(set) var postScriptNames: [Int: String] = [:]
+    private let lock = NSLock()
+    private var cachedNames: [Int: String] = [:]
     private var started = false
 
     private let weights = [400, 500, 600, 700, 800]
     private let cssURL = "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
 
     func preload() {
-        guard !started else { return }
-        started = true
+        lock.lock()
+        let already = started
+        if !already { started = true }
+        lock.unlock()
+        guard !already else { return }
+
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self else { return }
             let registered = await self.loadOrDownload()
             if !registered.isEmpty {
+                self.lock.lock()
+                self.cachedNames = registered
+                self.lock.unlock()
                 await MainActor.run {
                     self.postScriptNames = registered
                 }
@@ -836,7 +844,10 @@ final class GMFontLoader: ObservableObject {
             default: return 400
             }
         }()
-        if let name = postScriptNames[target] {
+        lock.lock()
+        let name = cachedNames[target]
+        lock.unlock()
+        if let name = name {
             return .custom(name, size: size)
         }
         return .system(size: size, weight: weight)
@@ -3102,20 +3113,172 @@ struct FloatingLogoView: View {
     }
 }
 
-struct LoadingScreen: View {
-    @State private var popped = false
-    @State private var startDate = Date()
+private struct LoadingBackdropView: View {
+    let w: CGFloat
+    let h: CGFloat
+    let t: Double
+
+    var body: some View {
+        let drift = (sin(t * (Double.pi * 2.0 / 9.0)) + 1.0) * 0.5
+        ZStack {
+            RadialGradient(
+                colors: [Color(hex: 0x2F3FB0), Color(hex: 0x161C66), Color(hex: 0x070A26)],
+                center: .center,
+                startRadius: 20,
+                endRadius: max(w, h) * 0.78
+            )
+            .ignoresSafeArea()
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0x38BDF8).opacity(0.42), Color.clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 190
+                    )
+                )
+                .frame(width: 380, height: 380)
+                .offset(x: -w * 0.28 + CGFloat(drift) * 44, y: -h * 0.28 + CGFloat(drift) * 30)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0xA855F7).opacity(0.38), Color.clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 210
+                    )
+                )
+                .frame(width: 420, height: 420)
+                .offset(x: w * 0.26 - CGFloat(drift) * 44, y: h * 0.28 - CGFloat(drift) * 30)
+
+            ForEach(0..<16, id: \.self) { i in
+                let golden = Double(i) * 0.6180339
+                let seed = golden - floor(golden)
+                let pPhase = (t * (0.14 + seed * 0.12) + seed).truncatingRemainder(dividingBy: 1.0)
+                let px = (seed - 0.5) * Double(w) * 0.92
+                let py = (0.5 - pPhase) * Double(h) * 0.96
+                let alpha = sin(pPhase * Double.pi) * 0.55
+                let dotSize = CGFloat(3.0 + (seed * 4.0))
+                Circle()
+                    .fill(Color.white.opacity(max(0, alpha)))
+                    .frame(width: dotSize, height: dotSize)
+                    .offset(x: CGFloat(px), y: CGFloat(py))
+            }
+        }
+    }
+}
+
+private struct LoadingOrbitalEmblemView: View {
+    let t: Double
+    let popped: Bool
+
+    var body: some View {
+        let corePulse = 0.85 + 0.30 * ((sin(t * (Double.pi * 2.0 / 1.8)) + 1.0) * 0.5)
+        let rotOuter = (t / 7.0) * 360.0
+        let rotInner = -(t / 5.2) * 360.0
+        let bob = sin(t * (Double.pi * 2.0 / 2.2)) * 8.0
+        let wiggle = sin(t * (Double.pi * 2.0 / 1.1)) * 7.0
+
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0x6366F1).opacity(0.55), Color.clear],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 82
+                    )
+                )
+                .frame(width: 164, height: 164)
+                .scaleEffect(corePulse)
+
+            ZStack {
+                Circle()
+                    .stroke(
+                        Color(hex: 0x38BDF8).opacity(0.45),
+                        style: StrokeStyle(lineWidth: 2, dash: [14, 12])
+                    )
+                    .frame(width: 190, height: 190)
+
+                Circle()
+                    .fill(Color(hex: 0x7DD3FC))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: Color(hex: 0x38BDF8), radius: 6)
+                    .offset(y: -95)
+            }
+            .rotationEffect(.degrees(rotOuter))
+
+            ZStack {
+                Circle()
+                    .stroke(Color(hex: 0xA855F7).opacity(0.38), lineWidth: 1.5)
+                    .frame(width: 144, height: 144)
+
+                Circle()
+                    .fill(Color(hex: 0xF0ABFC))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: Color(hex: 0xA855F7), radius: 5)
+                    .offset(y: 72)
+            }
+            .rotationEffect(.degrees(rotInner))
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(GM.grad)
+                    .frame(width: 98, height: 98)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .stroke(Color.white.opacity(0.36), lineWidth: 1.4)
+                    )
+                Image(systemName: "envelope.fill")
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundColor(.white)
+                    .rotationEffect(.degrees(wiggle))
+            }
+            .shadow(color: Color(hex: 0x38BDF8).opacity(0.35), radius: 22, x: 0, y: 12)
+            .scaleEffect(popped ? 1.0 : 0.45)
+            .rotationEffect(.degrees(popped ? 0 : -18))
+            .offset(y: popped ? CGFloat(bob) : 14)
+        }
+        .frame(width: 196, height: 196)
+    }
+}
+
+private struct LoadingTitleView: View {
+    let popped: Bool
     private let titleChars = Array("Glitch Mail")
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
+        HStack(spacing: 1) {
+            ForEach(Array(titleChars.enumerated()), id: \.offset) { idx, ch in
+                if ch == " " {
+                    Spacer().frame(width: 9)
+                } else {
+                    Text(String(ch))
+                        .font(GMFontLoader.shared.font(30, weight: .heavy))
+                        .foregroundColor(.white)
+                        .opacity(popped ? 1 : 0)
+                        .scaleEffect(popped ? 1.0 : 0.7)
+                        .offset(y: popped ? 0 : 46)
+                        .animation(
+                            .spring(response: 0.44, dampingFraction: 0.68)
+                                .delay(0.52 + Double(idx) * 0.055),
+                            value: popped
+                        )
+                }
+            }
+        }
+    }
+}
+
+struct LoadingScreen: View {
+    @State private var popped = false
+    @State private var startDate = Date()
+
+    var body: some View {
+        TimelineView(.animation) { tl in
             let t = max(0, tl.date.timeIntervalSince(startDate))
-            let drift = (sin(t * (Double.pi * 2.0 / 9.0)) + 1.0) * 0.5
-            let corePulse = 0.85 + 0.30 * ((sin(t * (Double.pi * 2.0 / 1.8)) + 1.0) * 0.5)
-            let rotOuter = (t / 7.0) * 360.0
-            let rotInner = -(t / 5.2) * 360.0
-            let bob = sin(t * (Double.pi * 2.0 / 2.2)) * 8.0
-            let wiggle = sin(t * (Double.pi * 2.0 / 1.1)) * 7.0
             let dotCount = Int((t / 0.35).truncatingRemainder(dividingBy: 4.0))
             let barT = (t / 1.2).truncatingRemainder(dividingBy: 1.0)
 
@@ -3124,134 +3287,11 @@ struct LoadingScreen: View {
                 let h = geo.size.height
 
                 ZStack {
-                    RadialGradient(
-                        colors: [Color(hex: 0x2F3FB0), Color(hex: 0x161C66), Color(hex: 0x070A26)],
-                        center: .center,
-                        startRadius: 20,
-                        endRadius: max(w, h) * 0.78
-                    )
-                    .ignoresSafeArea()
-
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [Color(hex: 0x38BDF8).opacity(0.42), Color.clear],
-                                center: .center,
-                                startRadius: 10,
-                                endRadius: 190
-                            )
-                        )
-                        .frame(width: 380, height: 380)
-                        .offset(x: -w * 0.28 + CGFloat(drift) * 44, y: -h * 0.28 + CGFloat(drift) * 30)
-
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [Color(hex: 0xA855F7).opacity(0.38), Color.clear],
-                                center: .center,
-                                startRadius: 10,
-                                endRadius: 210
-                            )
-                        )
-                        .frame(width: 420, height: 420)
-                        .offset(x: w * 0.26 - CGFloat(drift) * 44, y: h * 0.28 - CGFloat(drift) * 30)
-
-                    ForEach(0..<16, id: \.self) { i in
-                        let golden = Double(i) * 0.6180339
-                        let seed = golden - floor(golden)
-                        let pPhase = (t * (0.14 + seed * 0.12) + seed).truncatingRemainder(dividingBy: 1.0)
-                        let px = (seed - 0.5) * Double(w) * 0.92
-                        let py = (0.5 - pPhase) * Double(h) * 0.96
-                        let alpha = sin(pPhase * Double.pi) * 0.55
-                        let dotSize = CGFloat(3.0 + (seed * 4.0))
-                        Circle()
-                            .fill(Color.white.opacity(max(0, alpha)))
-                            .frame(width: dotSize, height: dotSize)
-                            .offset(x: CGFloat(px), y: CGFloat(py))
-                    }
+                    LoadingBackdropView(w: w, h: h, t: t)
 
                     VStack(spacing: 22) {
-                        ZStack {
-                            Circle()
-                                .fill(
-                                    RadialGradient(
-                                        colors: [Color(hex: 0x6366F1).opacity(0.55), Color.clear],
-                                        center: .center,
-                                        startRadius: 8,
-                                        endRadius: 82
-                                    )
-                                )
-                                .frame(width: 164, height: 164)
-                                .scaleEffect(corePulse)
-
-                            ZStack {
-                                Circle()
-                                    .stroke(
-                                        Color(hex: 0x38BDF8).opacity(0.45),
-                                        style: StrokeStyle(lineWidth: 2, dash: [14, 12])
-                                    )
-                                    .frame(width: 190, height: 190)
-
-                                Circle()
-                                    .fill(Color(hex: 0x7DD3FC))
-                                    .frame(width: 8, height: 8)
-                                    .shadow(color: Color(hex: 0x38BDF8), radius: 6)
-                                    .offset(y: -95)
-                            }
-                            .rotationEffect(.degrees(rotOuter))
-
-                            ZStack {
-                                Circle()
-                                    .stroke(Color(hex: 0xA855F7).opacity(0.38), lineWidth: 1.5)
-                                    .frame(width: 144, height: 144)
-
-                                Circle()
-                                    .fill(Color(hex: 0xF0ABFC))
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: Color(hex: 0xA855F7), radius: 5)
-                                    .offset(y: 72)
-                            }
-                            .rotationEffect(.degrees(rotInner))
-
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                    .fill(GM.grad)
-                                    .frame(width: 98, height: 98)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                            .stroke(Color.white.opacity(0.36), lineWidth: 1.4)
-                                    )
-                                Image(systemName: "envelope.fill")
-                                    .font(.system(size: 42, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .rotationEffect(.degrees(wiggle))
-                            }
-                            .shadow(color: Color(hex: 0x38BDF8).opacity(0.35), radius: 22, x: 0, y: 12)
-                            .scaleEffect(popped ? 1.0 : 0.45)
-                            .rotationEffect(.degrees(popped ? 0 : -18))
-                            .offset(y: popped ? CGFloat(bob) : 14)
-                        }
-                        .frame(width: 196, height: 196)
-
-                        HStack(spacing: 1) {
-                            ForEach(Array(titleChars.enumerated()), id: \.offset) { idx, ch in
-                                if ch == " " {
-                                    Spacer().frame(width: 9)
-                                } else {
-                                    Text(String(ch))
-                                        .font(GMFontLoader.shared.font(30, weight: .heavy))
-                                        .foregroundColor(.white)
-                                        .opacity(popped ? 1 : 0)
-                                        .scaleEffect(popped ? 1.0 : 0.7)
-                                        .offset(y: popped ? 0 : 46)
-                                        .animation(
-                                            .spring(response: 0.44, dampingFraction: 0.68)
-                                                .delay(0.52 + Double(idx) * 0.055),
-                                            value: popped
-                                        )
-                                }
-                            }
-                        }
+                        LoadingOrbitalEmblemView(t: t, popped: popped)
+                        LoadingTitleView(popped: popped)
 
                         VStack(spacing: 10) {
                             Text("Menyiapkan panel" + String(repeating: ".", count: dotCount))
@@ -5620,20 +5660,21 @@ private enum GMShareCardRenderer {
     }
 }
 
+@MainActor
 private final class GMPhotoSaver: NSObject {
     static let shared = GMPhotoSaver()
-    private var completion: ((Bool) -> Void)?
+    private var completion: (@MainActor (Bool) -> Void)?
 
-    func save(_ image: UIImage, completion: @escaping (Bool) -> Void) {
+    func save(_ image: UIImage, completion: @escaping @MainActor (Bool) -> Void) {
         self.completion = completion
         UIImageWriteToSavedPhotosAlbum(image, self, #selector(done(_:didFinishSavingWithError:contextInfo:)), nil)
     }
 
-    @objc private func done(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
+    @objc nonisolated private func done(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
         let ok = (error == nil)
-        DispatchQueue.main.async {
-            self.completion?(ok)
-            self.completion = nil
+        Task { @MainActor [weak self] in
+            self?.completion?(ok)
+            self?.completion = nil
         }
     }
 }
