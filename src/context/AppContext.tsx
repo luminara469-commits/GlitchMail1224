@@ -21,12 +21,33 @@ declare global {
           initialize: (cfg: {
             client_id: string;
             callback: (resp: { credential?: string }) => void;
+            use_fedcm_for_prompt?: boolean;
+            use_fedcm_for_button?: boolean;
+            itp_support?: boolean;
           }) => void;
-          prompt: () => void;
+          prompt: (momentListener?: (notification: {
+            isNotDisplayed?: () => boolean;
+            isSkippedMoment?: () => boolean;
+          }) => void) => void;
           renderButton?: (el: HTMLElement, opts: Record<string, any>) => void;
         };
       };
     };
+  }
+}
+
+function isFedCmAllowed(): boolean {
+  try {
+    const docAny = document as any;
+    if (docAny.permissionsPolicy?.allowsFeature) {
+      return Boolean(docAny.permissionsPolicy.allowsFeature('identity-credentials-get'));
+    }
+    if (docAny.featurePolicy?.allowsFeature) {
+      return Boolean(docAny.featurePolicy.allowsFeature('identity-credentials-get'));
+    }
+    return window.self === window.top;
+  } catch {
+    return false;
   }
 }
 
@@ -130,6 +151,7 @@ interface AppContextValue {
   start: () => void;
   login: (email: string, password: string, code: string) => Promise<void>;
   loginWithGoogle: () => void;
+  renderGoogleButton: (el: HTMLElement, dark: boolean) => boolean;
   handleGoogleCredential: (idToken: string) => Promise<void>;
   googleSubmit2fa: (code: string) => Promise<void>;
   register: (name: string, email: string, password: string, ref: string) => Promise<void>;
@@ -560,6 +582,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [googleExchange, loginBusy],
   );
 
+  const renderGoogleButton = useCallback(
+    (el: HTMLElement, dark: boolean): boolean => {
+      if (!googleClientId) return false;
+      const gsi = window.google?.accounts?.id;
+      if (!gsi?.renderButton) return false;
+      const fedcmOk = isFedCmAllowed();
+      gsi.initialize({
+        client_id: googleClientId,
+        use_fedcm_for_prompt: fedcmOk,
+        use_fedcm_for_button: false,
+        itp_support: true,
+        callback: (resp) => {
+          if (resp.credential) {
+            void handleGoogleCredential(resp.credential);
+          } else {
+            setLoginError('Login Google dibatalkan atau gagal.');
+          }
+        },
+      });
+      el.innerHTML = '';
+      gsi.renderButton(el, {
+        type: 'standard',
+        theme: dark ? 'filled_black' : 'outline',
+        size: 'large',
+        text: 'signin_with',
+        shape: 'pill',
+        width: Math.max(240, Math.min(360, el.clientWidth || 320)),
+        use_fedcm_for_button: false,
+      });
+      return true;
+    },
+    [googleClientId, handleGoogleCredential],
+  );
+
   const loginWithGoogle = useCallback(() => {
     if (loginBusy) return;
     if (!googleClientId) {
@@ -567,22 +623,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     const gsi = window.google?.accounts?.id;
-    if (gsi) {
-      setLoginError(null);
-      gsi.initialize({
-        client_id: googleClientId,
-        callback: (resp) => {
-          if (resp.credential) {
-            void handleGoogleCredential(resp.credential);
-          } else {
-            window.open(REMOTE_BASE_URL + 'google_login.php', '_blank', 'noopener,noreferrer');
-          }
-        },
-      });
-      gsi.prompt();
-    } else {
+    if (!gsi) {
       setLoginError('Layanan Google Sign-In sedang dimuat. Silakan coba lagi sebentar.');
+      return;
     }
+    setLoginError(null);
+    if (!isFedCmAllowed()) {
+      setLoginError('Gunakan tombol Google resmi di atas atau buka halaman ini langsung di tab browser untuk login Google.');
+      return;
+    }
+    gsi.initialize({
+      client_id: googleClientId,
+      use_fedcm_for_prompt: true,
+      itp_support: true,
+      callback: (resp) => {
+        if (resp.credential) {
+          void handleGoogleCredential(resp.credential);
+        } else {
+          setLoginError('Login Google tidak mengembalikan token.');
+        }
+      },
+    });
+    gsi.prompt((notification) => {
+      if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+        setLoginError('Prompt Google tidak dapat ditampilkan di browser ini.');
+      }
+    });
   }, [googleClientId, handleGoogleCredential, loginBusy]);
 
   const googleSubmit2fa = useCallback(
@@ -1296,6 +1362,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     start,
     login,
     loginWithGoogle,
+    renderGoogleButton,
     handleGoogleCredential,
     googleSubmit2fa,
     register,

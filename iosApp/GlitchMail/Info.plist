@@ -44,6 +44,8 @@
 	<string>Glitch Mail memerlukan akses kamera untuk mengambil foto profil, bukti transfer, dan gambar Live Chat.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Glitch Mail memerlukan akses dokumen untuk membuka file backup dan menyimpan file laporan.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Glitch Mail memerlukan izin untuk menyimpan kartu undangan referral dan bukti ke galeri foto.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Glitch Mail memerlukan akses galeri foto untuk mengunggah foto profil, bukti transfer, dan lampiran Live Chat.</string>
 	<key>UIApplicationSceneManifest</key>
