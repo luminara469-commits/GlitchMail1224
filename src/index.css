@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --gm-bg: #F3F6FD;
+  --gm-card: #FFFFFF;
+  --gm-ink: #0F172A;
+  --gm-ink2: #334155;
+  --gm-mute: #8590A6;
+  --gm-line: #E7EBF5;
+  --gm-brand: #2563EB;
+  --gm-rose: #DC2644;
+  --gm-green: #059669;
+  --gm-seg-bg: #E6EBF6;
+  --gm-shimmer-a: #E9EDF7;
+  --gm-shimmer-b: #F7F9FD;
+}
+
+.dark {
+  --gm-bg: #0B1220;
+  --gm-card: #131D33;
+  --gm-ink: #F1F5F9;
+  --gm-ink2: #CBD5E1;
+  --gm-mute: #94A3B8;
+  --gm-line: #243250;
+  --gm-brand: #4F8CFF;
+  --gm-rose: #FF5A78;
+  --gm-green: #34D399;
+  --gm-seg-bg: #1E293B;
+  --gm-shimmer-a: #162238;
+  --gm-shimmer-b: #1E2D4A;
+}
+
+@layer base {
+  html, body {
+    background-color: var(--gm-bg);
+    color: var(--gm-ink);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+.gm-grad {
+  background: linear-gradient(135deg, #2B7DF2, #2563EB, #4B47DC);
+}
+
+.gm-ref-grad {
+  background: linear-gradient(135deg, #3A63E8, #8B5CF6);
+}
+
+@keyframes gm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gm-rise {
+  animation: gm-rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes gm-shimmer {
+  0% {
+    background-position: -350px 0;
+  }
+  100% {
+    background-position: 350px 0;
+  }
+}
+
+.gm-shimmer {
+  background: linear-gradient(90deg, var(--gm-shimmer-a) 0%, var(--gm-shimmer-b) 50%, var(--gm-shimmer-a) 100%);
+  background-size: 700px 100%;
+  animation: gm-shimmer 1.2s linear infinite;
+}
+
+@keyframes gm-pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+.gm-stor-ring {
+  animation: gm-pulse-ring 1.5s ease-out infinite;
+}
+
+@keyframes gm-load-breathe {
+  0%, 100% {
+    transform: scale(0.94);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+.gm-load-breathe {
+  animation: gm-load-breathe 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-rise, .gm-shimmer, .gm-stor-ring, .gm-load-breathe {
+    animation: none !important;
+  }
+}
