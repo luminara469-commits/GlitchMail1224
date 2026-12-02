@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Glitch" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- Layar splash sistem Android 12+: warna disamakan dengan layar intro animasi, jadi perpindahannya mulus. -->
+        <item name="android:windowSplashScreenBackground">#FF1C2380</item>
+    </style>
+</resources>

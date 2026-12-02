@@ -182,6 +182,7 @@ fun InfoRow(icon: ImageVector, c: Pair<Color, Color>, text: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Banners(items: List<JSONObject>) {
     if (items.isEmpty()) return

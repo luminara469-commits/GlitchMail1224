@@ -301,7 +301,8 @@ fun GField(
 /** Pilihan dropdown (mis. bank / e-wallet): kotak berlabel, panah berputar, daftar menurun selebar kotak, centang di pilihan aktif. */
 @Composable
 fun GDropdown(
-    value: String, options: List<String>, label: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit,
+    value: String, options: List<String>, label: String, modifier: Modifier = Modifier,
+    onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     var widthPx by remember { mutableStateOf(0) }

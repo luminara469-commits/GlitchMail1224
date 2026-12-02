@@ -155,9 +155,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var _bulkReport by mutableStateOf<JSONObject?>(null)
     val bulkReport: JSONObject? get() = _bulkReport
-    fun setBulkReport(j: JSONObject?) {
-        _bulkReport = j
-    }
 
     /* ---------- Panel staf/owner (halaman native dari JSON server) ---------- */
     val panelStack = mutableStateListOf<PanelRef>()
@@ -184,6 +181,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun authToken(): String? = store.token
     fun dismissDialog() { dialog = null }
+    fun setBulkReport(j: JSONObject?) { _bulkReport = j }
     fun showError(title: String, msg: String) { dialog = DialogInfo(title, msg, false) }
 
     init {
@@ -437,7 +435,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.token = r.json.getString("token")
         need2fa = false
         pendingGoogle = null
-        _authMode = AuthMode.Login
+        setAuthMode(AuthMode.Login)
         enterApp()
     }
 
@@ -505,7 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val body = JSONObject().put("email", authEmail).put("action", "reset").put("code", code.trim()).put("password", password)
             when (val r = api.call("forgot.php", body, auth = false)) {
                 is ApiResult.Ok -> {
-                    _authMode = AuthMode.Login
+                    setAuthMode(AuthMode.Login)
                     authInfo = "Password berhasil diubah. Silakan masuk."
                 }
                 else -> authFail(r)
