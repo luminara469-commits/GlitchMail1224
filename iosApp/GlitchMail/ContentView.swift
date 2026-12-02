@@ -2895,7 +2895,8 @@ struct ResultDialogView: View {
             if !info.ok {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 220_000_000)
-                    for step in [12.0, -10.0, 8.0, -5.0, 0.0] {
+                    let steps: [CGFloat] = [12.0, -10.0, 8.0, -5.0, 0.0]
+                    for step in steps {
                         withAnimation(.easeInOut(duration: 0.07)) {
                             shakeOffset = step
                         }
@@ -3535,7 +3536,8 @@ struct AuthMessagesView: View {
 
     private func triggerShake() {
         Task { @MainActor in
-            for step in [10.0, -9.0, 7.0, -4.0, 0.0] {
+            let steps: [CGFloat] = [10.0, -9.0, 7.0, -4.0, 0.0]
+            for step in steps {
                 withAnimation(.easeInOut(duration: 0.06)) {
                     shakeX = step
                 }
@@ -3861,14 +3863,15 @@ struct MainFrame: View {
 
     var body: some View {
         let dark = scheme == .dark
-        let hasRoute = vm.stack.last != nil
+        let topRoute = vm.stack.last
+        let hasRoute = topRoute != nil
         ZStack {
             TabsFrame(vm: vm)
                 .scaleEffect(hasRoute ? 0.965 : 1.0)
                 .opacity(hasRoute ? 0.65 : 1.0)
                 .accessibilityHidden(hasRoute)
 
-            if let route = vm.stack.last {
+            if let route = topRoute {
                 RouteScreen(vm: vm, route: route)
                     .id(route)
                     .transition(.asymmetric(
@@ -3881,7 +3884,7 @@ struct MainFrame: View {
             let chatObj = vm.home?.optObj("chat")
             let chatOn = chatObj?.optBool("on") == true
             let chatMaint = chatObj?.optBool("maint") == true
-            if !vm.isStaff && chatOn && route != .memberChat && route != .storBulk {
+            if !vm.isStaff && chatOn && topRoute != .memberChat && topRoute != .storBulk {
                 VStack {
                     Spacer()
                     HStack {
