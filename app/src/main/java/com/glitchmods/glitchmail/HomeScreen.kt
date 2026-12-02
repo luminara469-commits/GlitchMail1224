@@ -1,5 +1,3 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
 package com.glitchmods.glitchmail
 
 import android.content.Intent
@@ -116,6 +114,16 @@ fun HomeScreen(vm: AppViewModel) {
                         Spacer(Modifier.height(6.dp))
                         Text("${(nextAt - count).coerceAtLeast(0)} setoran lagi menuju ${lv.optString("next_name")}", color = GM.Mute, fontSize = 12.sp)
                     }
+                }
+            }
+
+            h.optJSONObject("referral")?.let { rf ->
+                GCard(Modifier.rise(4)) {
+                    Text("Saldo referral", color = GM.Mute, fontSize = 12.sp)
+                    Text(rp(countUp(rf.optLong("balance"))), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = GM.Ink)
+                    Text("${rf.optInt("paid")} dari ${rf.optInt("friends")} teman sudah bonus", color = GM.Mute, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    GButton("Lihat Referral", color = GM.TileViolet.second) { vm.open(Route.Referral) }
                 }
             }
 

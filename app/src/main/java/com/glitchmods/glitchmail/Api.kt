@@ -101,6 +101,7 @@ class Api(private val store: Store) {
                     .url(Config.BASE_URL + "api/" + path)
                     .header("Accept", "application/json")
                     .header("X-App-Version", BuildConfig.VERSION_CODE.toString())
+                    .header("X-Device-Id", store.deviceId)
                 // Header khusus (bukan Authorization) karena sebagian hosting membuang header Authorization.
                 if (auth) store.token?.let { rb.header("X-Auth-Token", it) }
 
@@ -135,6 +136,7 @@ class Api(private val store: Store) {
             try {
                 val rb = Request.Builder().url(Config.BASE_URL + "api/" + path)
                     .header("X-App-Version", BuildConfig.VERSION_CODE.toString())
+                    .header("X-Device-Id", store.deviceId)
                 store.token?.let { rb.header("X-Auth-Token", it) }
                 if (upload != null) {
                     val mb = MultipartBody.Builder().setType(MultipartBody.FORM)

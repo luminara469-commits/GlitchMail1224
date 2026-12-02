@@ -75,9 +75,7 @@ private fun AuthShell(title: String, lead: String, content: @Composable () -> Un
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.rise(0).size(72.dp).clip(RoundedCornerShape(24.dp)).background(GM.Grad), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Email, null, tint = Color.White, modifier = Modifier.size(34.dp))
-        }
+        FloatingLogo(72.dp)
         Spacer(Modifier.height(16.dp))
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = GM.Ink, modifier = Modifier.rise(1))
         Text(lead, color = GM.Mute, modifier = Modifier.rise(1))

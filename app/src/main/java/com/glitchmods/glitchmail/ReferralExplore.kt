@@ -1,5 +1,6 @@
 package com.glitchmods.glitchmail
 
+import androidx.compose.ui.graphics.asImageBitmap
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
@@ -55,6 +56,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import org.json.JSONObject
 
 /* ---------- Referral ---------- */
@@ -123,6 +140,53 @@ fun ReferralScreen(vm: AppViewModel, onBack: () -> Unit) {
                         },
                         modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
                     ) { Text("Bagikan", fontWeight = FontWeight.Bold) }
+                }
+            }
+            GCard(Modifier.rise(5)) {
+                SectionTitle("Kartu bagikan")
+                Spacer(Modifier.height(10.dp))
+                val userName = vm.home?.optJSONObject("user")?.optString("name").orEmpty()
+                val card = remember(d, userName) { ShareCard.render(userName, d.optString("code"), d.optString("link")) }
+                androidx.compose.foundation.Image(
+                    bitmap = card.asImageBitmap(), contentDescription = "Kartu undangan",
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                )
+                Spacer(Modifier.height(12.dp))
+                val shareText = d.optString("share_text")
+                val openUrl = { url: String ->
+                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                    catch (e: Exception) { Toast.makeText(ctx, "Tidak ada aplikasi yang bisa membukanya.", Toast.LENGTH_SHORT).show() }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        GButton("WhatsApp", color = GM.Green) {
+                            openUrl("https://wa.me/?text=" + java.net.URLEncoder.encode(shareText, "UTF-8"))
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            openUrl(
+                                "https://t.me/share/url?url=" + java.net.URLEncoder.encode(d.optString("link"), "UTF-8") +
+                                    "&text=" + java.net.URLEncoder.encode("Ayo gabung Glitch Mail, setor Gmail dapat saldo!", "UTF-8"),
+                            )
+                        },
+                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
+                    ) { Text("Telegram", fontWeight = FontWeight.Bold) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal membagikan gambar.", Toast.LENGTH_SHORT).show() } },
+                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
+                    ) { Text("Bagikan", fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = {
+                            val ok = try { ShareCard.saveToGallery(ctx, card) } catch (e: Exception) { false }
+                            if (ok) Toast.makeText(ctx, "Gambar disimpan di galeri (Pictures/GlitchMail).", Toast.LENGTH_SHORT).show()
+                            else try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal menyimpan gambar.", Toast.LENGTH_SHORT).show() }
+                        },
+                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
+                    ) { Text("Unduh gambar", fontWeight = FontWeight.Bold) }
                 }
             }
             GCard(Modifier.rise(5)) {
@@ -309,6 +373,45 @@ private fun FactRow(text: String) {
     }
 }
 
+/** Ikon bagian Rules dari nama ikon website (Font Awesome) ke ikon Material. */
+private fun ruleIcon(name: String): ImageVector = when (name) {
+    "envelope" -> Icons.Filled.Email
+    "money-bill-wave" -> Icons.Filled.Payments
+    "shield-halved" -> Icons.Filled.Shield
+    "triangle-exclamation" -> Icons.Filled.Warning
+    "ban" -> Icons.Filled.Block
+    "clock" -> Icons.Filled.Schedule
+    "check" -> Icons.Filled.CheckCircle
+    "user-group" -> Icons.Filled.Group
+    "gift" -> Icons.Filled.CardGiftcard
+    "headset" -> Icons.Filled.Headset
+    "lock" -> Icons.Filled.Lock
+    "star" -> Icons.Filled.Star
+    "wallet" -> Icons.Filled.AccountBalanceWallet
+    "scroll" -> Icons.Filled.MenuBook
+    "bullhorn" -> Icons.Filled.Campaign
+    else -> Icons.Filled.Info
+}
+
+private val INVISIBLE = Regex("[\\u200B-\\u200F\\u2028-\\u202F\\u2060-\\u206F\\u2800\\u3164\\uFEFF\\u00AD]")
+
+/** Bersihkan satu baris rules: buang karakter tak terlihat, rapikan spasi. Kosong => dibuang oleh pemanggil. */
+private fun cleanRule(s: String): String =
+    INVISIBLE.replace(s.replace("&nbsp;", " ", ignoreCase = true), "").replace('\u00A0', ' ').replace(Regex("[ \\t]{2,}"), " ").trim()
+
+/** **teks** menjadi tebal, sama seperti website. */
+private fun boldText(s: String, base: Color, bold: Color): AnnotatedString = buildAnnotatedString {
+    val parts = s.split("**")
+    // Jumlah ** ganjil (tidak berpasangan) => tampilkan apa adanya, jangan tebalkan sisanya.
+    val paired = parts.size % 2 == 1
+    parts.forEachIndexed { i, part ->
+        val isBold = paired && i % 2 == 1
+        withStyle(SpanStyle(color = if (isBold) bold else base, fontWeight = if (isBold) FontWeight.ExtraBold else null)) {
+            append(if (!paired && i > 0) "**$part" else part)
+        }
+    }
+}
+
 @Composable
 fun RulesScreen(vm: AppViewModel, onBack: () -> Unit) {
     val d = vm.data["rules"]
@@ -317,20 +420,38 @@ fun RulesScreen(vm: AppViewModel, onBack: () -> Unit) {
             SkeletonList(3, 130.dp)
         } else {
             val rules = d.optJSONArray("rules").objs()
-            if (rules.isEmpty()) GCard { EmptyState(Icons.Filled.MenuBook, "Rules belum diisi oleh Owner.") }
+            // Header seperti website: ikon di tengah + judul "Rules".
+            Column(Modifier.fillMaxWidth().rise(0), horizontalAlignment = Alignment.CenterHorizontally) {
+                Tile(Icons.Filled.MenuBook, GM.TileSky, 60.dp)
+                Spacer(Modifier.height(8.dp))
+                Text("Rules", fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = GM.Ink)
+            }
+            var shown = 0
             rules.forEachIndexed { i, r ->
+                // 'rich' (aplikasi 3.4.2+) memuat **tebal**; server lama hanya punya 'lines'.
+                val raw = (r.optJSONArray("rich") ?: r.optJSONArray("lines")).strs()
+                val lines = raw.map { cleanRule(it) }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@forEachIndexed
+                shown++
+                val dot = if (i % 2 == 0) GM.Brand else GM.Green
                 GCard(Modifier.rise(i)) {
-                    Text(r.optString("title"), fontWeight = FontWeight.ExtraBold, color = GM.Ink, fontSize = 16.sp)
-                    r.optJSONArray("lines").strs().forEach { l ->
-                        Spacer(Modifier.height(8.dp))
-                        Row {
-                            Text("•", color = GM.Brand, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Text(l, color = GM.Ink2, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(ruleIcon(r.optString("icon")), null, tint = dot, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(r.optString("title"), fontWeight = FontWeight.ExtraBold, color = GM.Ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    lines.forEach { l ->
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Box(Modifier.padding(top = 6.dp, start = 2.dp).size(9.dp).clip(CircleShape).background(dot))
+                            Spacer(Modifier.width(12.dp))
+                            Text(boldText(l, GM.Ink2, GM.Ink), fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
                         }
                     }
                 }
             }
+            if (shown == 0) GCard { EmptyState(Icons.Filled.MenuBook, "Rules belum diisi oleh Owner.") }
         }
     }
 }

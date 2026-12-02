@@ -6,7 +6,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /** Penyimpanan token login (terenkripsi). */
-class Store(ctx: Context) {
+class Store(private val ctx: Context) {
     private val sp: SharedPreferences = try {
         val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         EncryptedSharedPreferences.create(
@@ -23,6 +23,20 @@ class Store(ctx: Context) {
     var token: String?
         get() = sp.getString("token", null)
         set(v) { sp.edit().apply { if (v == null) remove("token") else { putString("token", v); putBoolean("welcome_done", false) } }.apply() }
+
+    /**
+     * ID perangkat tetap (24 hex) dari ANDROID_ID yang di-hash, dikirim ke server tiap permintaan supaya akun ganda
+     * di HP yang sama terdeteksi pada referral (aplikasi tidak punya cookie). Cadangan: ID acak yang disimpan.
+     */
+    val deviceId: String
+        get() {
+            sp.getString("device_id", null)?.let { if (it.length == 24) return it }
+            val raw = try { android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty() } catch (e: Exception) { "" }
+            val seed = if (raw.length >= 8) "gm|" + raw else java.util.UUID.randomUUID().toString()
+            val id = java.security.MessageDigest.getInstance("SHA-256").digest(seed.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+            sp.edit().putString("device_id", id).apply()
+            return id
+        }
 
     /** Popup sambutan sudah ditampilkan pada login ini (website: sekali per login). */
     var welcomeDone: Boolean

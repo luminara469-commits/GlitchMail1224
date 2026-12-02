@@ -204,7 +204,7 @@ fun StorBulkScreen(vm: AppViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             GButton("Kirim Semua", enabled = !vm.busy && text.isNotBlank() && mt == null) {
                 vm.act("stor_bulk", JSONObject().put("bulk", text), refresh = listOf("stor_info", "history"), showDialog = false) { j ->
-                    vm.bulkReport = j
+                    vm.setBulkReport(j)
                     text = j.optJSONArray("bad_list").objs().joinToString("\n") { it.optString("item") }
                 }
             }

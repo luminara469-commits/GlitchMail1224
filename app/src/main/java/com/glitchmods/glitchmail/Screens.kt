@@ -1,5 +1,7 @@
 package com.glitchmods.glitchmail
 
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.ui.graphics.Brush
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.OutlinedButton
@@ -21,6 +23,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -94,14 +103,33 @@ import java.util.Locale
 
 @Composable
 fun AppRoot(vm: AppViewModel) {
+    // Layar intro tampil minimal ~1,7 detik supaya animasinya sempat terlihat, lalu memudar ke layar tujuan.
+    var introDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1700)
+        introDone = true
+    }
+    val shown: Screen? = if (vm.screen is Screen.Loading || !introDone) null else vm.screen
     Box(Modifier.fillMaxSize().background(GM.Bg)) {
-        when (val s = vm.screen) {
-            is Screen.Loading -> LoadingScreen()
-            is Screen.Offline -> InfoScreen(Icons.Filled.CloudOff, GM.TileSlate, "Tidak ada koneksi", s.message, null, "Coba lagi") { vm.start() }
-            is Screen.Maintenance -> MaintenanceScreen(s.s) { vm.start() }
-            is Screen.Update -> UpdateScreen(s.s)
-            is Screen.Login -> AuthScreen(vm)
-            is Screen.Main -> MainFrame(vm)
+        AnimatedContent(
+            targetState = shown,
+            transitionSpec = {
+                (fadeIn(tween(520)) + scaleIn(tween(520, easing = FastOutSlowInEasing), initialScale = 0.94f)) togetherWith
+                    (fadeOut(tween(320)) + scaleOut(tween(320), targetScale = 1.05f))
+            },
+            label = "root",
+        ) { s ->
+            when (s) {
+                null, is Screen.Loading -> IntroSplash()
+                is Screen.Offline -> Box(Modifier.fillMaxSize()) {
+                    AuroraBackground()
+                    InfoScreen(Icons.Filled.CloudOff, GM.TileSlate, "Tidak ada koneksi", s.message, null, "Coba lagi") { vm.start() }
+                }
+                is Screen.Maintenance -> Box(Modifier.fillMaxSize()) { AuroraBackground(); MaintenanceScreen(s.s) { vm.start() } }
+                is Screen.Update -> Box(Modifier.fillMaxSize()) { AuroraBackground(); UpdateScreen(s.s) }
+                is Screen.Login -> Box(Modifier.fillMaxSize()) { AuroraBackground(); AuthScreen(vm) }
+                is Screen.Main -> MainFrame(vm)
+            }
         }
     }
 }
@@ -109,17 +137,7 @@ fun AppRoot(vm: AppViewModel) {
 /* ---------- Layar status ---------- */
 
 @Composable
-fun LoadingScreen() {
-    val t = rememberInfiniteTransition(label = "load")
-    val s by t.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "loadscale")
-    Box(Modifier.fillMaxSize().background(GM.Grad), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.graphicsLayer { scaleX = s; scaleY = s }) {
-            Icon(Icons.Filled.Email, null, tint = Color.White, modifier = Modifier.size(52.dp))
-            Spacer(Modifier.height(10.dp))
-            Text("Glitch Mail", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-        }
-    }
-}
+fun LoadingScreen() = IntroSplash()
 
 @Composable
 fun InfoScreen(
@@ -200,9 +218,7 @@ fun LoginScreen(vm: AppViewModel) {
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.rise(0).size(72.dp).clip(RoundedCornerShape(24.dp)).background(GM.Grad), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Email, null, tint = Color.White, modifier = Modifier.size(34.dp))
-        }
+        FloatingLogo(72.dp)
         Spacer(Modifier.height(16.dp))
         Text("Selamat datang kembali", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = GM.Ink, modifier = Modifier.rise(1))
         Text("Masuk ke panel untuk melanjutkan.", color = GM.Mute, modifier = Modifier.rise(1))
@@ -239,7 +255,7 @@ fun LoginScreen(vm: AppViewModel) {
             }
             vm.loginError?.let {
                 Spacer(Modifier.height(12.dp))
-                Text(it, color = GM.Rose, fontSize = 13.sp)
+                Text(it, color = GM.Rose, fontSize = 13.sp, modifier = Modifier.shake(it))
             }
             Spacer(Modifier.height(16.dp))
             val canGo = if (googleStep) code.length == 6 else email.isNotBlank() && pass.isNotEmpty()
@@ -285,11 +301,15 @@ fun MainFrame(vm: AppViewModel) {
             targetState = route,
             transitionSpec = {
                 if (targetState != null) {
-                    (slideInHorizontally(tween(320)) { it } + fadeIn(tween(320))) togetherWith
-                        (slideOutHorizontally(tween(320)) { -it / 5 } + fadeOut(tween(200)))
+                    (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(300)) +
+                        scaleIn(tween(380, easing = FastOutSlowInEasing), initialScale = 0.96f)) togetherWith
+                        (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(tween(260)) +
+                            scaleOut(tween(380, easing = FastOutSlowInEasing), targetScale = 0.94f))
                 } else {
-                    (slideInHorizontally(tween(320)) { -it / 5 } + fadeIn(tween(320))) togetherWith
-                        (slideOutHorizontally(tween(320)) { it } + fadeOut(tween(200)))
+                    (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(320)) +
+                        scaleIn(tween(380, easing = FastOutSlowInEasing), initialScale = 0.94f)) togetherWith
+                        (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220)) +
+                            scaleOut(tween(380, easing = FastOutSlowInEasing), targetScale = 0.96f))
                 }
             },
             label = "route",
@@ -297,7 +317,20 @@ fun MainFrame(vm: AppViewModel) {
             if (r == null) TabsFrame(vm) else RouteScreen(vm, r)
         }
         if (vm.busy) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding(), color = GM.Brand, trackColor = Color.Transparent)
+            TopProgress(Modifier.statusBarsPadding())
+        }
+        // Tombol Live Chat melayang untuk member di semua halaman, seperti di website.
+        val chatOn = vm.home?.optJSONObject("chat")?.optBoolean("on") == true
+        val chatMaint = vm.home?.optJSONObject("chat")?.optBoolean("maint") == true
+        if (!vm.isStaff && chatOn && route != Route.MemberChat && route != Route.StorBulk) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = if (route == null) 92.dp else 24.dp)
+                    .size(54.dp).shadow(8.dp, CircleShape).clip(CircleShape)
+                    .background(if (chatMaint) Brush.linearGradient(listOf(GM.Mute, GM.Mute)) else GM.Grad)
+                    .pressable { vm.open(Route.MemberChat) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Forum, "Live chat", tint = Color.White) }
         }
         vm.dialog?.let { ResultDialog(it) { vm.dismissDialog() } }
     }
@@ -344,7 +377,11 @@ fun TabsFrame(vm: AppViewModel) {
             TopBar(vm)
             AnimatedContent(
                 targetState = vm.tab,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (fadeIn(tween(280)) + slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it / 8 * dir }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it / 8 * dir })
+                },
                 label = "tabs", modifier = Modifier.weight(1f),
             ) { t ->
                 when (t) {
@@ -376,9 +413,21 @@ fun TopBar(vm: AppViewModel) {
                 }
             }
         }
+        val bellT = rememberInfiniteTransition(label = "bell")
+        val bellRot by bellT.animateFloat(
+            0f, 1f,
+            infiniteRepeatable(keyframes { durationMillis = 3200; 0f at 0; 14f at 100; -12f at 220; 10f at 340; -8f at 460; 4f at 560; 0f at 650; 0f at 3200 }),
+            label = "bellrot",
+        )
         IconButton(onClick = { vm.open(Route.Notifs) }) {
             BadgedBox(badge = { if (vm.unread > 0) Badge { Text(vm.unread.coerceAtMost(99).toString()) } }) {
-                Icon(Icons.Filled.Notifications, "Notifikasi", tint = GM.Ink2)
+                Icon(
+                    Icons.Filled.Notifications, "Notifikasi", tint = if (vm.unread > 0) GM.Brand else GM.Ink2,
+                    modifier = Modifier.graphicsLayer {
+                        rotationZ = if (vm.unread > 0) bellRot else 0f
+                        transformOrigin = TransformOrigin(0.5f, 0.1f)
+                    },
+                )
             }
         }
         Spacer(Modifier.width(4.dp))
@@ -411,12 +460,21 @@ fun BottomBar(tab: Int, onSelect: (Int) -> Unit) {
 @Composable
 private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val color by animateColorAsState(if (selected) GM.Brand else GM.Mute, label = "navcolor")
-    val barW by animateDpAsState(if (selected) 22.dp else 0.dp, label = "navbar")
+    val barW by animateDpAsState(if (selected) 22.dp else 0.dp, spring(dampingRatio = 0.55f, stiffness = 400f), label = "navbar")
+    val pillW by animateDpAsState(if (selected) 50.dp else 0.dp, spring(dampingRatio = 0.6f, stiffness = 380f), label = "navpill")
+    val sc by animateFloatAsState(if (selected) 1.18f else 1f, spring(dampingRatio = 0.38f, stiffness = 380f), label = "navsc")
+    val lift by animateDpAsState(if (selected) (-1).dp else 0.dp, spring(dampingRatio = 0.5f, stiffness = 400f), label = "navlift")
     Column(modifier.fillMaxHeight().pressable(onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.width(barW).height(3.dp).clip(CircleShape).background(GM.Brand))
-        Spacer(Modifier.height(6.dp))
-        Icon(icon, label, tint = color, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(pillW).height(30.dp).clip(CircleShape).background(GM.Brand.copy(alpha = 0.13f)))
+            Icon(
+                icon, label, tint = color,
+                modifier = Modifier.size(24.dp).offset(y = lift).graphicsLayer { scaleX = sc; scaleY = sc },
+            )
+        }
+        Spacer(Modifier.height(1.dp))
         Text(label, color = color, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
 }
@@ -426,6 +484,12 @@ private fun StorButton(selected: Boolean, onClick: () -> Unit) {
     val t = rememberInfiniteTransition(label = "storpulse")
     val ring by t.animateFloat(1f, 1.4f, infiniteRepeatable(tween(1500), RepeatMode.Restart), label = "ring")
     val ringAlpha by t.animateFloat(0.35f, 0f, infiniteRepeatable(tween(1500), RepeatMode.Restart), label = "ringa")
+    val fly by t.animateFloat(
+        0f, 1f,
+        infiniteRepeatable(keyframes { durationMillis = 3600; 0f at 0; 0f at 2600; 1f at 2800; -0.4f at 3000; 0f at 3200; 0f at 3600 }),
+        label = "storfly",
+    )
+    val tilt by animateFloatAsState(if (selected) -14f else 0f, spring(dampingRatio = 0.4f, stiffness = 300f), label = "stortilt")
     Box(contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(56.dp).graphicsLayer { scaleX = ring; scaleY = ring; alpha = if (selected) 0f else ringAlpha }
@@ -435,6 +499,15 @@ private fun StorButton(selected: Boolean, onClick: () -> Unit) {
             Modifier.size(56.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(GM.Card).padding(3.dp)
                 .clip(CircleShape).background(GM.Grad).pressable(onClick),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Send, "Stor Gmail", tint = Color.White) }
+        ) {
+            Icon(
+                Icons.Filled.Send, "Stor Gmail", tint = Color.White,
+                modifier = Modifier.graphicsLayer {
+                    rotationZ = tilt
+                    translationX = fly * 6.dp.toPx()
+                    translationY = -fly * 6.dp.toPx()
+                },
+            )
+        }
     }
 }

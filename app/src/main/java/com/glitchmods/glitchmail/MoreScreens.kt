@@ -158,11 +158,7 @@ private fun AutoWdForm(vm: AppViewModel, d: JSONObject) {
             Notice("Aktif: tiap tanggal ${cfg.optInt("day")} bila saldo ≥ ${rp(cfg.optLong("min_amount"))} ke ${cfg.optString("method")} ${cfg.optString("account")}${cfg.optString("account_name").takeIf { it.isNotBlank() }?.let { " a.n. $it" } ?: ""}.", GM.TileGreen)
             Spacer(Modifier.height(12.dp))
         }
-        Text("Metode", fontWeight = FontWeight.Bold, color = GM.Ink2, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            methods.forEach { m -> ChoiceChip(m, method == m) { method = m } }
-        }
+        GDropdown(method, methods, "Bank / e-wallet tujuan") { method = it }
         Spacer(Modifier.height(12.dp))
         GField(accountName, { accountName = it.take(100) }, "Atas nama (sesuai rekening / e-wallet)")
         Spacer(Modifier.height(10.dp))

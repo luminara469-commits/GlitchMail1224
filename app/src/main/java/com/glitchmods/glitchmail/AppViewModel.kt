@@ -127,9 +127,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Halaman aktif di layar masuk + email yang sedang diproses (daftar/lupa password) + pesan info. */
-    @set:JvmName("_setAuthMode")
-    var authMode by mutableStateOf(AuthMode.Login)
-        private set
+    private var _authMode by mutableStateOf(AuthMode.Login)
+    val authMode: AuthMode get() = _authMode
     var authEmail by mutableStateOf("")
         private set
     var authInfo by mutableStateOf<String?>(null)
@@ -154,7 +153,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var dialog by mutableStateOf<DialogInfo?>(null)
         private set
-    var bulkReport by mutableStateOf<JSONObject?>(null)
+    private var _bulkReport by mutableStateOf<JSONObject?>(null)
+    val bulkReport: JSONObject? get() = _bulkReport
+    fun setBulkReport(j: JSONObject?) {
+        _bulkReport = j
+    }
 
     /* ---------- Panel staf/owner (halaman native dari JSON server) ---------- */
     val panelStack = mutableStateListOf<PanelRef>()
@@ -265,7 +268,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         need2fa = false
         pendingGoogle = null
         dialog = null
-        bulkReport = null
+        _bulkReport = null
         loginError = message
         screen = Screen.Login
     }
@@ -397,7 +400,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- Daftar, verifikasi email, lupa password (API website) ---------- */
 
     fun setAuthMode(m: AuthMode) {
-        authMode = m
+        _authMode = m
         loginError = null
         authInfo = null
         need2fa = false
@@ -434,7 +437,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.token = r.json.getString("token")
         need2fa = false
         pendingGoogle = null
-        authMode = AuthMode.Login
+        _authMode = AuthMode.Login
         enterApp()
     }
 
@@ -445,7 +448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is ApiResult.Ok -> {
                 if (r.json.optBoolean("need_verify")) {
                     authEmail = email.trim().lowercase()
-                    authMode = AuthMode.Verify
+                    _authMode = AuthMode.Verify
                     authInfo = r.json.optString("message")
                 } else finishLogin(r)
             }
@@ -474,7 +477,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val r = api.call("forgot.php", body, auth = false)) {
             is ApiResult.Ok -> {
                 authEmail = email.trim().lowercase()
-                authMode = AuthMode.ForgotReset
+                _authMode = AuthMode.ForgotReset
                 authInfo = r.json.optString("message")
             }
             else -> authFail(r)
@@ -502,7 +505,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val body = JSONObject().put("email", authEmail).put("action", "reset").put("code", code.trim()).put("password", password)
             when (val r = api.call("forgot.php", body, auth = false)) {
                 is ApiResult.Ok -> {
-                    authMode = AuthMode.Login
+                    _authMode = AuthMode.Login
                     authInfo = "Password berhasil diubah. Silakan masuk."
                 }
                 else -> authFail(r)
@@ -572,7 +575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Route.AutoWd -> load("autowd")
             Route.Verify -> load("verify_status")
             Route.Referral -> load("referral")
-            Route.StorBulk -> { bulkReport = null; load("stor_info") }
+            Route.StorBulk -> { _bulkReport = null; load("stor_info") }
             Route.MemberChat -> memberChat.reset()
             Route.Staff -> sload("overview")
             Route.StaffReview -> sload("review", "&status=pending")

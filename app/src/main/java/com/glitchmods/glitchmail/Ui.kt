@@ -10,6 +10,24 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.keyframes
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,35 +127,44 @@ fun statusInfo(s: String): Pair<String, Pair<Color, Color>> = when (s) {
 
 /* ---------- Animasi ---------- */
 
-/** Muncul pelan dari bawah, berurutan (efek "rise" seperti website). */
+/** Muncul dari bawah dengan pegas (memantul halus), berurutan seperti efek "rise" di website. */
 fun Modifier.rise(index: Int = 0): Modifier = composed {
     val a = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        delay((index * 60L).coerceAtMost(480L))
-        a.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+        delay((index * 70L).coerceAtMost(560L))
+        a.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 170f))
     }
     this.graphicsLayer {
-        alpha = a.value
-        translationY = (1f - a.value) * 48f
+        alpha = a.value.coerceIn(0f, 1f)
+        translationY = (1f - a.value) * 56f
+        val sc = 0.94f + 0.06f * a.value
+        scaleX = sc; scaleY = sc
     }
 }
 
-/** Efek ditekan: mengecil lalu memantul kembali. */
+/** Efek ditekan: mengecil + sedikit redup lalu memantul kembali, disertai getar halus. */
 fun Modifier.pressable(onClick: () -> Unit): Modifier = composed {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.55f, stiffness = 500f), label = "press")
+    val haptic = LocalHapticFeedback.current
+    val sc by animateFloatAsState(if (pressed) 0.93f else 1f, spring(dampingRatio = 0.5f, stiffness = 520f), label = "press")
+    val al by animateFloatAsState(if (pressed) 0.82f else 1f, tween(120), label = "pressa")
     this
-        .graphicsLayer { scaleX = sc; scaleY = sc }
-        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .graphicsLayer { scaleX = sc; scaleY = sc; alpha = al }
+        .clickable(interactionSource = src, indication = null) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
 }
 
 fun Modifier.shimmer(): Modifier = composed {
     val t = rememberInfiniteTransition(label = "shimmer")
     val x by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "shx")
+    val base = if (GM.dark) Color(0xFF1B2744) else Color(0xFFE9EDF7)
+    val hi = if (GM.dark) Color(0xFF2B3C66) else Color(0xFFF7F9FD)
     this.background(
         Brush.horizontalGradient(
-            listOf(Color(0xFFE9EDF7), Color(0xFFF7F9FD), Color(0xFFE9EDF7)),
+            listOf(base, hi, base),
             startX = x * 700f - 350f, endX = x * 700f + 350f
         )
     )
@@ -184,19 +211,67 @@ fun GCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 
 @Composable
 fun Tile(icon: ImageVector, c: Pair<Color, Color>, size: Dp = 46.dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(size / 3)).background(c.first), contentAlignment = Alignment.Center) {
+    val pop = remember { Animatable(0.55f) }
+    LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 380f)) }
+    Box(
+        Modifier.size(size).graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+            .clip(RoundedCornerShape(size / 3)).background(c.first),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(icon, null, tint = c.second, modifier = Modifier.size(size * 0.5f))
     }
 }
 
+/** Tombol utama: gradasi, kilau yang melintas, memantul saat ditekan, getar halus, dan spinner saat "Memproses...". */
 @Composable
 fun GButton(text: String, enabled: Boolean = true, color: Color = GM.Brand, onClick: () -> Unit) {
-    Button(
-        onClick = onClick, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = color),
-    ) { Text(text, fontWeight = FontWeight.Bold) }
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val sc by animateFloatAsState(if (pressed && enabled) 0.95f else 1f, spring(dampingRatio = 0.5f, stiffness = 520f), label = "gbtn")
+    val inf = rememberInfiniteTransition(label = "gshine")
+    val sweep by inf.animateFloat(
+        -0.4f, 1.5f,
+        infiniteRepeatable(keyframes { durationMillis = 3800; -0.4f at 0; 1.5f at 1300; 1.5f at 3800 }),
+        label = "gsweep",
+    )
+    val bg: Brush = when {
+        !enabled -> SolidColor(GM.Mute.copy(alpha = 0.4f))
+        color == GM.Brand -> GM.Grad
+        else -> SolidColor(color)
+    }
+    val busy = text.endsWith("...") || text.endsWith("\u2026")
+    Box(
+        Modifier.fillMaxWidth().height(52.dp)
+            .graphicsLayer { scaleX = sc; scaleY = sc }
+            .clip(RoundedCornerShape(16.dp)).background(bg)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .drawWithContent {
+                drawContent()
+                if (enabled && sweep > -0.3f && sweep < 1.4f) {
+                    val x = sweep * size.width
+                    drawRect(
+                        Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0f)),
+                            start = Offset(x - 90f, 0f), end = Offset(x + 90f, size.height * 0.6f),
+                        )
+                    )
+                }
+                if (pressed && enabled) drawRect(Color.White.copy(alpha = 0.12f))
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(text, color = Color.White, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 @Composable
@@ -205,17 +280,67 @@ fun GField(
     icon: ImageVector? = null, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
     trailing: @Composable (() -> Unit)? = null, visual: VisualTransformation = VisualTransformation.None,
 ) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    val sc by animateFloatAsState(if (focused) 1.012f else 1f, spring(dampingRatio = 0.6f, stiffness = 350f), label = "gfield")
+    val bw by animateColorAsState(if (focused) GM.Brand else GM.Line, tween(200), label = "gfieldb")
     OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(),
+        value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth().graphicsLayer { scaleX = sc; scaleY = sc },
         label = { Text(label) },
         leadingIcon = if (icon != null) { { Icon(icon, null) } } else null,
         trailingIcon = trailing,
         singleLine = !multiline, minLines = if (multiline) 5 else 1,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         visualTransformation = visual,
+        interactionSource = src,
         shape = RoundedCornerShape(16.dp),
-        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GM.Brand, unfocusedBorderColor = GM.Line, focusedLabelColor = GM.Brand),
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GM.Brand, unfocusedBorderColor = bw, focusedLabelColor = GM.Brand),
     )
+}
+
+/** Pilihan dropdown (mis. bank / e-wallet): kotak berlabel, panah berputar, daftar menurun selebar kotak, centang di pilihan aktif. */
+@Composable
+fun GDropdown(
+    value: String, options: List<String>, label: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var widthPx by remember { mutableStateOf(0) }
+    val rot by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 0.6f, stiffness = 350f), label = "ddrot")
+    val border by animateColorAsState(if (open) GM.Brand else GM.Line, tween(200), label = "ddborder")
+    val shape = RoundedCornerShape(16.dp)
+    Box(modifier.fillMaxWidth().onGloballyPositioned { widthPx = it.size.width }) {
+        Row(
+            Modifier.fillMaxWidth().height(60.dp)
+                .pressable { if (options.isNotEmpty()) open = true }
+                .clip(shape).border(if (open) 2.dp else 1.dp, border, shape)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = if (open) GM.Brand else GM.Mute, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    value.ifBlank { "Pilih..." }, color = if (value.isBlank()) GM.Mute else GM.Ink,
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                )
+            }
+            Icon(
+                Icons.Filled.KeyboardArrowDown, "Buka pilihan", tint = if (open) GM.Brand else GM.Mute,
+                modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = rot },
+            )
+        }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            modifier = Modifier.width(with(LocalDensity.current) { widthPx.toDp() }).heightIn(max = 320.dp).background(GM.Card),
+        ) {
+            options.forEach { o ->
+                DropdownMenuItem(
+                    text = { Text(o, color = if (o == value) GM.Brand else GM.Ink, fontWeight = if (o == value) FontWeight.Bold else FontWeight.Medium) },
+                    onClick = { onSelect(o); open = false },
+                    trailingIcon = if (o == value) { { Icon(Icons.Filled.Check, null, tint = GM.Brand, modifier = Modifier.size(20.dp)) } } else null,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -307,21 +432,41 @@ fun SubScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnSc
 @Composable
 fun ResultDialog(info: DialogInfo, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = GM.Card)) {
+        Card(
+            modifier = Modifier.popIn(),
+            shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = GM.Card),
+        ) {
             Column(Modifier.padding(24.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val s = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { s.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 300f)) }
-                val c = if (info.ok) GM.TileGreen else GM.TileRose
-                Box(
-                    Modifier.size(76.dp).graphicsLayer { scaleX = s.value; scaleY = s.value }.clip(CircleShape).background(c.first),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (info.ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null, tint = c.second, modifier = Modifier.size(42.dp))
+                val shakeA = remember { Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    s.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 260f))
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(info.title, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = GM.Ink)
+                LaunchedEffect(Unit) {
+                    if (!info.ok) {
+                        delay(250)
+                        shakeA.animateTo(1f, tween(480, easing = LinearEasing))
+                    }
+                }
+                val c = if (info.ok) GM.TileGreen else GM.TileRose
+                Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                    if (info.ok) SuccessBurst(GM.Green, Modifier.fillMaxSize())
+                    Box(
+                        Modifier.size(76.dp)
+                            .graphicsLayer {
+                                scaleX = s.value; scaleY = s.value
+                                translationX = kotlin.math.sin(shakeA.value * 6f * Math.PI.toFloat()) * (1f - shakeA.value) * 18f
+                            }
+                            .clip(CircleShape).background(c.first),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (info.ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, null, tint = c.second, modifier = Modifier.size(42.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(info.title, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = GM.Ink, modifier = Modifier.rise(1))
                 Spacer(Modifier.height(6.dp))
-                Text(info.message, color = GM.Ink2, textAlign = TextAlign.Center)
+                Text(info.message, color = GM.Ink2, textAlign = TextAlign.Center, modifier = Modifier.rise(2))
                 Spacer(Modifier.height(20.dp))
                 GButton("OK", color = if (info.ok) GM.Green else GM.Brand, onClick = onDismiss)
             }
