@@ -23,7 +23,7 @@ permissions:
 jobs:
   build-apple-ios:
     name: Build Apple iOS (IPA & XCArchive)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: 1. Checkout Repositori
         uses: actions/checkout@v4
