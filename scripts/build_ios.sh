@@ -27,6 +27,7 @@ APP_BUNDLE=$(find build_ios -type d -name "${SCHEME_NAME}.app" 2>/dev/null | hea
 
 if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
     echo "Menjalankan kompilasi xcodebuild build untuk iphoneos..."
+    set +e
     xcodebuild build \
       -project "${PROJECT_PATH}" \
       -scheme "${SCHEME_NAME}" \
@@ -38,7 +39,14 @@ if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
       CODE_SIGNING_REQUIRED=NO \
       CODE_SIGNING_ALLOWED=YES \
       AD_HOC_CODE_SIGNING_ALLOWED=YES \
-      COMPILER_INDEX_STORE_ENABLE=NO
+      COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee build_ios/xcodebuild.log
+    XCODE_STATUS=${PIPESTATUS[0]}
+    set -e
+    if [ "${XCODE_STATUS}" -ne 0 ]; then
+        echo "=== RINGKASAN ERROR XCODEBUILD (EXIT ${XCODE_STATUS}) ==="
+        grep -nE "error:|fatal error:|BUILD FAILED" build_ios/xcodebuild.log | head -n 80 || true
+        exit "${XCODE_STATUS}"
+    fi
 
     APP_BUNDLE=$(find build_ios -type d -name "${SCHEME_NAME}.app" 2>/dev/null | head -n 1 || true)
 fi

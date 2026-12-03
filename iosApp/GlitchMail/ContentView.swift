@@ -3972,159 +3972,11 @@ struct MaintPanelView: View {
         let showCd = countdown && rem != nil && (u ?? 0) > 0
 
         ZStack {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                let elapsed = tl.date.timeIntervalSince(startDate)
-                let sweepDeg = (elapsed.truncatingRemainder(dividingBy: 11.0) / 11.0) * 360.0
-                let pulseT = 0.55 + 0.45 * abs(sin(elapsed * Double.pi / 2.0))
-                let stripeP = elapsed.truncatingRemainder(dividingBy: 1.4) / 1.4
-                let sparkT = elapsed.truncatingRemainder(dividingBy: 3.4) / 3.4
-
-                Canvas { ctx, size in
-                    let w = size.width
-                    let h = size.height
-                    let cx = w * 0.5
-                    let cy = h * 0.36
-                    let r = max(w, h) * 0.72
-
-                    ctx.drawLayer { layer in
-                        layer.translateBy(x: cx, y: cy)
-                        layer.rotate(by: .degrees(sweepDeg))
-                        let radA = -0.35
-                        let radB = 0.35
-                        var cone = Path()
-                        cone.move(to: .zero)
-                        cone.addLine(to: CGPoint(x: CGFloat(cos(radA)) * r, y: CGFloat(sin(radA)) * r))
-                        cone.addLine(to: CGPoint(x: CGFloat(cos(radB)) * r, y: CGFloat(sin(radB)) * r))
-                        cone.closeSubpath()
-                        layer.fill(
-                            cone,
-                            with: .radialGradient(
-                                Gradient(colors: [Color(hex: 0xFDE68A).opacity(0.11), .clear]),
-                                center: .zero,
-                                startRadius: 0,
-                                endRadius: r
-                            )
-                        )
-                    }
-
-                    let topGlowC = CGPoint(x: cx, y: h * 0.28)
-                    let topGlowR = w * 0.42
-                    ctx.fill(
-                        Path(ellipseIn: CGRect(x: topGlowC.x - topGlowR, y: topGlowC.y - topGlowR, width: topGlowR * 2, height: topGlowR * 2)),
-                        with: .radialGradient(
-                            Gradient(colors: [Color(hex: 0x60A5FA).opacity(0.24 * pulseT), .clear]),
-                            center: topGlowC,
-                            startRadius: 0,
-                            endRadius: topGlowR
-                        )
-                    )
-
-                    for i in 0..<6 {
-                        let p = (sparkT + Double(i) / 6.0).truncatingRemainder(dividingBy: 1.0)
-                        let sx = w * CGFloat(0.14 + Double(i) * 0.14)
-                        let sy = h * CGFloat(0.85 - p * 0.72)
-                        let sa = sin(p * Double.pi) * 0.55
-                        let sr = CGFloat(3.0 + Double(i % 3) * 1.5)
-                        let c = (i % 2 == 0) ? Color(hex: 0xFDE68A).opacity(sa) : Color(hex: 0xFBBF24).opacity(sa * 0.8)
-                        ctx.fill(Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2)), with: .color(c))
-                    }
-
-                    let barY = h - 7.0
-                    let barRect = CGRect(x: 24, y: barY, width: max(0, w - 48), height: 5)
-                    if barRect.width > 0 {
-                        let shift = CGFloat(stripeP * 24.0)
-                        ctx.drawLayer { barLayer in
-                            barLayer.clip(to: Path(roundedRect: barRect, cornerRadius: 3))
-                            var x: CGFloat = -24.0 + shift
-                            while x < w + 24.0 {
-                                var p = Path()
-                                p.move(to: CGPoint(x: x, y: barY + 5))
-                                p.addLine(to: CGPoint(x: x + 10, y: barY + 5))
-                                p.addLine(to: CGPoint(x: x + 16, y: barY))
-                                p.addLine(to: CGPoint(x: x + 6, y: barY))
-                                p.closeSubpath()
-                                barLayer.fill(p, with: .color(Color(hex: 0xFBBF24).opacity(0.85)))
-                                x += 24.0
-                            }
-                        }
-                    }
-                }
-            }
-            .allowsHitTesting(false)
+            MaintBackdropView(startDate: startDate)
+                .allowsHitTesting(false)
 
             VStack(spacing: 14) {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                    let elapsed = tl.date.timeIntervalSince(startDate)
-                    let g1 = (elapsed.truncatingRemainder(dividingBy: 9.0) / 9.0) * 360.0
-                    let g2 = -(elapsed.truncatingRemainder(dividingBy: 6.0) / 6.0) * 360.0
-                    let g3 = (elapsed.truncatingRemainder(dividingBy: 5.0) / 5.0) * 360.0
-                    let wobbleS = 0.5 - 0.5 * cos(elapsed * Double.pi / 1.1)
-                    let wrenchDeg = -18.0 + 32.0 * wobbleS
-                    let wrenchY = -6.0 * wobbleS
-                    let dotCycle = 0.5 - 0.5 * cos(elapsed * Double.pi / 0.8)
-
-                    VStack(spacing: 12) {
-                        ZStack {
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 74, weight: .bold))
-                                .foregroundColor(Color.white.opacity(0.26))
-                                .rotationEffect(.degrees(g1))
-
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 42, weight: .bold))
-                                .foregroundColor(Color(hex: 0x93C5FD).opacity(0.28))
-                                .rotationEffect(.degrees(g2))
-                                .offset(x: 42, y: -22)
-
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 30, weight: .bold))
-                                .foregroundColor(Color(hex: 0xC4B5FD).opacity(0.32))
-                                .rotationEffect(.degrees(g3))
-                                .offset(x: -44, y: 20)
-
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(hex: 0xF59E0B), Color(hex: 0xD97706)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 52, height: 52)
-                                .overlay(
-                                    Image(systemName: "wrench.and.screwdriver.fill")
-                                        .font(.system(size: 24, weight: .bold))
-                                        .foregroundColor(.white)
-                                )
-                                .rotationEffect(.degrees(wrenchDeg))
-                                .offset(y: CGFloat(wrenchY))
-                                .shadow(color: Color(hex: 0xF59E0B).opacity(0.45), radius: 10, x: 0, y: 4)
-                        }
-                        .frame(width: 140, height: 104)
-
-                        HStack(spacing: 8) {
-                            ZStack {
-                                Circle()
-                                    .fill(Color(hex: 0xFDE68A).opacity(max(0, 0.55 - dotCycle * 0.55)))
-                                    .frame(width: CGFloat(8.0 + dotCycle * 10.0), height: CGFloat(8.0 + dotCycle * 10.0))
-                                Circle()
-                                    .fill(Color(hex: 0xFBBF24))
-                                    .frame(width: 8, height: 8)
-                            }
-                            .frame(width: 18, height: 18)
-
-                            Text(tag)
-                                .font(.system(size: 11, weight: .heavy))
-                                .tracking(1.6)
-                                .foregroundColor(Color(hex: 0xFDE68A))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.12))
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
-                    }
-                }
+                MaintEmblemHeaderView(tag: tag, startDate: startDate)
 
                 Text(title.isEmpty ? "Sedang Maintenance" : title)
                     .font(GMFontLoader.shared.font(22, weight: .heavy))
@@ -4141,62 +3993,10 @@ struct MaintPanelView: View {
                 .multilineTextAlignment(.center)
 
                 if showCd, let remVal = rem {
-                    if remVal > 0 {
-                        let d = remVal / 86400
-                        let h = (remVal % 86400) / 3600
-                        let m = (remVal % 3600) / 60
-                        let s = remVal % 60
-                        HStack(spacing: 8) {
-                            if d > 0 { CdBoxView(value: d, label: "HARI") }
-                            CdBoxView(value: h, label: "JAM")
-                            CdBoxView(value: m, label: "MENIT")
-                            CdBoxView(value: s, label: "DETIK")
-                        }
-                        .padding(.top, 4)
-                    } else {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundColor(Color(hex: 0x86EFAC))
-                            Text("Waktu habis · memeriksa server…")
-                                .font(GMFontLoader.shared.font(13, weight: .bold))
-                                .foregroundColor(Color(hex: 0x86EFAC))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.10))
-                        .clipShape(Capsule())
-                    }
+                    MaintCountdownRowView(remVal: remVal)
                 }
 
-                if let estStr = estStr {
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock.fill")
-                            .font(.system(size: 13))
-                            .foregroundColor(Color.white.opacity(0.76))
-                        Text("Perkiraan selesai: \(estStr) WIB")
-                            .font(GMFontLoader.shared.font(12, weight: .semibold))
-                            .foregroundColor(Color.white.opacity(0.84))
-                    }
-                    .padding(.top, 2)
-                } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { tl in
-                        let t = tl.date.timeIntervalSince(startDate)
-                        let step = Int(t / 0.3) % 3
-                        HStack(spacing: 6) {
-                            ForEach(0..<3, id: \.self) { i in
-                                let up = (i == step)
-                                Circle()
-                                    .fill(Color.white.opacity(up ? 0.92 : 0.35))
-                                    .frame(width: 6, height: 6)
-                                    .offset(y: up ? -4 : 0)
-                            }
-                            Text("Estimasi selesai belum ditentukan")
-                                .font(GMFontLoader.shared.font(12, weight: .medium))
-                                .foregroundColor(Color.white.opacity(0.75))
-                        }
-                    }
-                }
+                MaintEstimateFooterView(estStr: estStr, startDate: startDate)
             }
             .padding(24)
             .padding(.bottom, 6)
@@ -4245,6 +4045,238 @@ struct MaintPanelView: View {
                     break
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+}
+
+private struct MaintBackdropView: View {
+    let startDate: Date
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+            let elapsed = tl.date.timeIntervalSince(startDate)
+            let sweepDeg = (elapsed.truncatingRemainder(dividingBy: 11.0) / 11.0) * 360.0
+            let pulseT = 0.55 + 0.45 * abs(sin(elapsed * Double.pi / 2.0))
+            let stripeP = elapsed.truncatingRemainder(dividingBy: 1.4) / 1.4
+            let sparkT = elapsed.truncatingRemainder(dividingBy: 3.4) / 3.4
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let cx = w * 0.5
+                let cy = h * 0.36
+                let r = max(w, h) * 0.72
+
+                ctx.drawLayer { layer in
+                    layer.translateBy(x: cx, y: cy)
+                    layer.rotate(by: .degrees(sweepDeg))
+                    var cone = Path()
+                    cone.move(to: .zero)
+                    cone.addLine(to: CGPoint(x: CGFloat(cos(-0.35)) * r, y: CGFloat(sin(-0.35)) * r))
+                    cone.addLine(to: CGPoint(x: CGFloat(cos(0.35)) * r, y: CGFloat(sin(0.35)) * r))
+                    cone.closeSubpath()
+                    layer.fill(
+                        cone,
+                        with: .radialGradient(
+                            Gradient(colors: [Color(hex: 0xFDE68A).opacity(0.11), .clear]),
+                            center: .zero,
+                            startRadius: 0,
+                            endRadius: r
+                        )
+                    )
+                }
+
+                let topGlowC = CGPoint(x: cx, y: h * 0.28)
+                let topGlowR = w * 0.42
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: topGlowC.x - topGlowR, y: topGlowC.y - topGlowR, width: topGlowR * 2, height: topGlowR * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color(hex: 0x60A5FA).opacity(0.24 * pulseT), .clear]),
+                        center: topGlowC,
+                        startRadius: 0,
+                        endRadius: topGlowR
+                    )
+                )
+
+                for i in 0..<6 {
+                    let p = (sparkT + Double(i) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                    let sx = w * CGFloat(0.14 + Double(i) * 0.14)
+                    let sy = h * CGFloat(0.85 - p * 0.72)
+                    let sa = sin(p * Double.pi) * 0.55
+                    let sr = CGFloat(3.0 + Double(i % 3) * 1.5)
+                    let c = (i % 2 == 0) ? Color(hex: 0xFDE68A).opacity(sa) : Color(hex: 0xFBBF24).opacity(sa * 0.8)
+                    ctx.fill(Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2)), with: .color(c))
+                }
+
+                let barY = h - 7.0
+                let barRect = CGRect(x: 24, y: barY, width: max(0, w - 48), height: 5)
+                if barRect.width > 0 {
+                    let shift = CGFloat(stripeP * 24.0)
+                    ctx.drawLayer { barLayer in
+                        barLayer.clip(to: Path(roundedRect: barRect, cornerRadius: 3))
+                        var x: CGFloat = -24.0 + shift
+                        while x < w + 24.0 {
+                            var p = Path()
+                            p.move(to: CGPoint(x: x, y: barY + 5))
+                            p.addLine(to: CGPoint(x: x + 10, y: barY + 5))
+                            p.addLine(to: CGPoint(x: x + 16, y: barY))
+                            p.addLine(to: CGPoint(x: x + 6, y: barY))
+                            p.closeSubpath()
+                            barLayer.fill(p, with: .color(Color(hex: 0xFBBF24).opacity(0.85)))
+                            x += 24.0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MaintEmblemHeaderView: View {
+    let tag: String
+    let startDate: Date
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+            let elapsed = tl.date.timeIntervalSince(startDate)
+            let g1 = (elapsed.truncatingRemainder(dividingBy: 9.0) / 9.0) * 360.0
+            let g2 = -(elapsed.truncatingRemainder(dividingBy: 6.0) / 6.0) * 360.0
+            let g3 = (elapsed.truncatingRemainder(dividingBy: 5.0) / 5.0) * 360.0
+            let wobbleS = 0.5 - 0.5 * cos(elapsed * Double.pi / 1.1)
+            let wrenchDeg = -18.0 + 32.0 * wobbleS
+            let wrenchY = -6.0 * wobbleS
+            let dotCycle = 0.5 - 0.5 * cos(elapsed * Double.pi / 0.8)
+
+            VStack(spacing: 12) {
+                ZStack {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 74, weight: .bold))
+                        .foregroundColor(Color.white.opacity(0.26))
+                        .rotationEffect(.degrees(g1))
+
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 42, weight: .bold))
+                        .foregroundColor(Color(hex: 0x93C5FD).opacity(0.28))
+                        .rotationEffect(.degrees(g2))
+                        .offset(x: 42, y: -22)
+
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundColor(Color(hex: 0xC4B5FD).opacity(0.32))
+                        .rotationEffect(.degrees(g3))
+                        .offset(x: -44, y: 20)
+
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0xF59E0B), Color(hex: 0xD97706)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 52, height: 52)
+                        .overlay(
+                            Image(systemName: "wrench.and.screwdriver.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundColor(.white)
+                        )
+                        .rotationEffect(.degrees(wrenchDeg))
+                        .offset(y: CGFloat(wrenchY))
+                        .shadow(color: Color(hex: 0xF59E0B).opacity(0.45), radius: 10, x: 0, y: 4)
+                }
+                .frame(width: 140, height: 104)
+
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(hex: 0xFDE68A).opacity(max(0, 0.55 - dotCycle * 0.55)))
+                            .frame(width: CGFloat(8.0 + dotCycle * 10.0), height: CGFloat(8.0 + dotCycle * 10.0))
+                        Circle()
+                            .fill(Color(hex: 0xFBBF24))
+                            .frame(width: 8, height: 8)
+                    }
+                    .frame(width: 18, height: 18)
+
+                    Text(tag)
+                        .font(.system(size: 11, weight: .heavy))
+                        .tracking(1.6)
+                        .foregroundColor(Color(hex: 0xFDE68A))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.12))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+            }
+        }
+    }
+}
+
+private struct MaintCountdownRowView: View {
+    let remVal: Int64
+
+    var body: some View {
+        if remVal > 0 {
+            let d = remVal / 86400
+            let h = (remVal % 86400) / 3600
+            let m = (remVal % 3600) / 60
+            let s = remVal % 60
+            HStack(spacing: 8) {
+                if d > 0 { CdBoxView(value: d, label: "HARI") }
+                CdBoxView(value: h, label: "JAM")
+                CdBoxView(value: m, label: "MENIT")
+                CdBoxView(value: s, label: "DETIK")
+            }
+            .padding(.top, 4)
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color(hex: 0x86EFAC))
+                Text("Waktu habis · memeriksa server…")
+                    .font(GMFontLoader.shared.font(13, weight: .bold))
+                    .foregroundColor(Color(hex: 0x86EFAC))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.10))
+            .clipShape(Capsule())
+        }
+    }
+}
+
+private struct MaintEstimateFooterView: View {
+    let estStr: String?
+    let startDate: Date
+
+    var body: some View {
+        if let estStr = estStr {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color.white.opacity(0.76))
+                Text("Perkiraan selesai: \(estStr) WIB")
+                    .font(GMFontLoader.shared.font(12, weight: .semibold))
+                    .foregroundColor(Color.white.opacity(0.84))
+            }
+            .padding(.top, 2)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { tl in
+                let t = tl.date.timeIntervalSince(startDate)
+                let step = Int(t / 0.3) % 3
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let up = (i == step)
+                        Circle()
+                            .fill(Color.white.opacity(up ? 0.92 : 0.35))
+                            .frame(width: 6, height: 6)
+                            .offset(y: up ? -4 : 0)
+                    }
+                    Text("Estimasi selesai belum ditentukan")
+                        .font(GMFontLoader.shared.font(12, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.75))
+                }
             }
         }
     }
@@ -4784,169 +4816,185 @@ private struct RobotHeroView: View {
             let dotAlpha = 0.45 + 0.55 * (0.5 - 0.5 * cos(elapsed * Double.pi / 0.85))
 
             Canvas { ctx, size in
-                let w = size.width
-                let h = size.height
-                let cx = w * 0.5
-
-                let bgR = w * 0.45
-                let bgC = CGPoint(x: cx, y: h * 0.52)
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: bgC.x - bgR, y: bgC.y - bgR, width: bgR * 2, height: bgR * 2)),
-                    with: .radialGradient(
-                        Gradient(colors: [Color(hex: 0x3B8BFF).opacity(0.28), Color(hex: 0x9B5CF6).opacity(0.14), .clear]),
-                        center: bgC,
-                        startRadius: 0,
-                        endRadius: bgR
-                    )
-                )
-
-                let orbitColors: [Color] = [Color(hex: 0xF6D06F), Color(hex: 0x60A5FA), Color(hex: 0xC084FC), Color(hex: 0x34D399)]
-                for i in 0..<4 {
-                    let a = orbAngle + Double(i) * (Double.pi * 0.5)
-                    let px = cx + CGFloat(cos(a)) * w * 0.36
-                    let py = h * 0.5 + CGFloat(sin(a)) * h * 0.34
-                    let r = CGFloat(3.5 + 1.5 * sin(a * 2.0))
-                    ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)), with: .color(orbitColors[i].opacity(0.85)))
-                }
-
+                Self.drawOrbitGlow(ctx: &ctx, size: size, orbAngle: orbAngle)
                 ctx.translateBy(x: 0, y: CGFloat(floatY))
-
-                let antBase = CGPoint(x: cx, y: h * 0.14)
-                let antTip = CGPoint(x: cx, y: h * 0.06)
-                var antPath = Path()
-                antPath.move(to: antBase)
-                antPath.addLine(to: antTip)
-                ctx.stroke(antPath, with: .color(Color(hex: 0x94A3B8)), lineWidth: 3.5)
-                ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 10, y: antTip.y - 10, width: 20, height: 20)), with: .color(Color(hex: 0x60A5FA).opacity(dotAlpha * 0.45)))
-                ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 5.5, y: antTip.y - 5.5, width: 11, height: 11)), with: .color(Color(hex: 0x38BDF8)))
-
-                let hw = w * 0.48
-                let hh = h * 0.34
-                let hx = cx - hw / 2
-                let hy = h * 0.14
-                let headRect = CGRect(x: hx, y: hy, width: hw, height: hh)
-                let headPath = Path(roundedRect: headRect, cornerRadius: 22)
-
-                let earW = w * 0.055
-                let earH = hh * 0.44
-                let earY = hy + hh * 0.28
-                ctx.fill(Path(roundedRect: CGRect(x: hx - earW * 0.6, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
-                ctx.fill(Path(roundedRect: CGRect(x: hx + hw - earW * 0.4, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
-
-                ctx.fill(
-                    headPath,
-                    with: .linearGradient(
-                        Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
-                        startPoint: CGPoint(x: cx, y: hy),
-                        endPoint: CGPoint(x: cx, y: hy + hh)
-                    )
-                )
-                ctx.stroke(headPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
-
-                let fw = hw * 0.78
-                let fh = hh * 0.62
-                let fx = cx - fw / 2
-                let fy = hy + hh * 0.19
-                let facePath = Path(roundedRect: CGRect(x: fx, y: fy, width: fw, height: fh), cornerRadius: 14)
-                ctx.fill(
-                    facePath,
-                    with: .linearGradient(
-                        Gradient(colors: [Color(hex: 0x0E1B3E), Color(hex: 0x1D2F6A)]),
-                        startPoint: CGPoint(x: cx, y: fy),
-                        endPoint: CGPoint(x: cx, y: fy + fh)
-                    )
-                )
-
-                let eyeY = fy + fh * 0.42
-                let eyeDx = fw * 0.22
-                let eyeH: CGFloat = blink ? 2.5 : fh * 0.24
-                let eyeW = fh * 0.18
-                for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
-                    let ex = cx + sx * eyeDx
-                    ctx.fill(
-                        Path(roundedRect: CGRect(x: ex - eyeW / 2, y: eyeY - eyeH / 2, width: eyeW, height: eyeH), cornerRadius: eyeW / 2),
-                        with: .color(Color(hex: 0x38BDF8))
-                    )
-                }
-
-                let smileY = fy + fh * 0.68
-                var smilePath = Path()
-                smilePath.addArc(center: CGPoint(x: cx, y: smileY), radius: fw * 0.15, startAngle: .degrees(18), endAngle: .degrees(162), clockwise: false)
-                ctx.stroke(smilePath, with: .color(Color(hex: 0x38BDF8)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-
-                let neckW = hw * 0.34
-                let neckH = h * 0.045
-                ctx.fill(Path(roundedRect: CGRect(x: cx - neckW / 2, y: hy + hh - 2, width: neckW, height: neckH + 4), cornerRadius: 4), with: .color(Color(hex: 0x94A3B8)))
-
-                let bw = hw * 0.78
-                let bh = h * 0.30
-                let bx = cx - bw / 2
-                let by = hy + hh + neckH - 1
-                let bodyRect = CGRect(x: bx, y: by, width: bw, height: bh)
-                let bodyPath = Path(roundedRect: bodyRect, cornerRadius: 18)
-
-                for (side, ang) in [(-1.0 as CGFloat, -waveRad * 0.45), (1.0 as CGFloat, waveRad)] {
-                    ctx.drawLayer { layer in
-                        let ax = side < 0 ? (bx + 2) : (bx + bw - 2)
-                        let ay = by + bh * 0.25
-                        let armLen = bh * 0.68
-                        let handX = ax + side * CGFloat(cos(ang)) * armLen * 0.55
-                        let handY = ay + CGFloat(sin(ang - Double.pi * 0.35)) * armLen * 0.65
-                        var armPath = Path()
-                        armPath.move(to: CGPoint(x: ax, y: ay))
-                        armPath.addLine(to: CGPoint(x: handX, y: handY))
-                        layer.stroke(armPath, with: .color(Color(hex: 0xCBD9F2)), style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
-                        layer.fill(Path(ellipseIn: CGRect(x: handX - 7, y: handY - 7, width: 14, height: 14)), with: .color(Color(hex: 0x3B8BFF)))
-                    }
-                }
-
-                ctx.fill(
-                    bodyPath,
-                    with: .linearGradient(
-                        Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
-                        startPoint: CGPoint(x: cx, y: by),
-                        endPoint: CGPoint(x: cx, y: by + bh)
-                    )
-                )
-                ctx.stroke(bodyPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
-
-                ctx.draw(
-                    Text("Glitch Mail")
-                        .font(.system(size: 10.5, weight: .heavy))
-                        .foregroundColor(Color(hex: 0x1E3A8A)),
-                    at: CGPoint(x: cx, y: by + bh * 0.24)
-                )
-
-                let envW = bw * 0.44
-                let envH = bh * 0.42
-                let ex = cx - envW / 2
-                let ey = by + bh * 0.42
-                let envPath = Path(roundedRect: CGRect(x: ex, y: ey, width: envW, height: envH), cornerRadius: 7)
-                ctx.fill(
-                    envPath,
-                    with: .linearGradient(
-                        Gradient(colors: [Color(hex: 0x2563EB), Color(hex: 0x7C3AED)]),
-                        startPoint: CGPoint(x: ex, y: ey),
-                        endPoint: CGPoint(x: ex + envW, y: ey + envH)
-                    )
-                )
-                var flap = Path()
-                flap.move(to: CGPoint(x: ex + 3, y: ey + 3))
-                flap.addLine(to: CGPoint(x: cx, y: ey + envH * 0.56))
-                flap.addLine(to: CGPoint(x: ex + envW - 3, y: ey + 3))
-                ctx.stroke(flap, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-
-                let footW = bw * 0.26
-                let footH = h * 0.06
-                let fy = by + bh - 2
-                for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
-                    let fxPos = cx + sx * bw * 0.22 - footW / 2
-                    ctx.fill(Path(roundedRect: CGRect(x: fxPos, y: fy, width: footW, height: footH), cornerRadius: 8), with: .color(Color(hex: 0x3B8BFF)))
-                }
+                Self.drawRobotFigure(ctx: &ctx, size: size, waveRad: waveRad, blink: blink, dotAlpha: dotAlpha)
             }
         }
         .frame(width: 196, height: 186)
         .onAppear { startDate = Date() }
+    }
+
+    private static func drawOrbitGlow(ctx: inout GraphicsContext, size: CGSize, orbAngle: Double) {
+        let w = size.width
+        let h = size.height
+        let cx = w * 0.5
+
+        let bgR = w * 0.45
+        let bgC = CGPoint(x: cx, y: h * 0.52)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: bgC.x - bgR, y: bgC.y - bgR, width: bgR * 2, height: bgR * 2)),
+            with: .radialGradient(
+                Gradient(colors: [Color(hex: 0x3B8BFF).opacity(0.28), Color(hex: 0x9B5CF6).opacity(0.14), .clear]),
+                center: bgC,
+                startRadius: 0,
+                endRadius: bgR
+            )
+        )
+
+        let orbitColors: [Color] = [Color(hex: 0xF6D06F), Color(hex: 0x60A5FA), Color(hex: 0xC084FC), Color(hex: 0x34D399)]
+        for i in 0..<4 {
+            let a = orbAngle + Double(i) * (Double.pi * 0.5)
+            let px = cx + CGFloat(cos(a)) * w * 0.36
+            let py = h * 0.5 + CGFloat(sin(a)) * h * 0.34
+            let r = CGFloat(3.5 + 1.5 * sin(a * 2.0))
+            ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)), with: .color(orbitColors[i].opacity(0.85)))
+        }
+    }
+
+    private static func drawRobotFigure(
+        ctx: inout GraphicsContext,
+        size: CGSize,
+        waveRad: Double,
+        blink: Bool,
+        dotAlpha: Double
+    ) {
+        let w = size.width
+        let h = size.height
+        let cx = w * 0.5
+
+        let antBase = CGPoint(x: cx, y: h * 0.14)
+        let antTip = CGPoint(x: cx, y: h * 0.06)
+        var antPath = Path()
+        antPath.move(to: antBase)
+        antPath.addLine(to: antTip)
+        ctx.stroke(antPath, with: .color(Color(hex: 0x94A3B8)), lineWidth: 3.5)
+        ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 10, y: antTip.y - 10, width: 20, height: 20)), with: .color(Color(hex: 0x60A5FA).opacity(dotAlpha * 0.45)))
+        ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 5.5, y: antTip.y - 5.5, width: 11, height: 11)), with: .color(Color(hex: 0x38BDF8)))
+
+        let hw = w * 0.48
+        let hh = h * 0.34
+        let hx = cx - hw / 2
+        let hy = h * 0.14
+        let headRect = CGRect(x: hx, y: hy, width: hw, height: hh)
+        let headPath = Path(roundedRect: headRect, cornerRadius: 22)
+
+        let earW = w * 0.055
+        let earH = hh * 0.44
+        let earY = hy + hh * 0.28
+        ctx.fill(Path(roundedRect: CGRect(x: hx - earW * 0.6, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
+        ctx.fill(Path(roundedRect: CGRect(x: hx + hw - earW * 0.4, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
+
+        ctx.fill(
+            headPath,
+            with: .linearGradient(
+                Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
+                startPoint: CGPoint(x: cx, y: hy),
+                endPoint: CGPoint(x: cx, y: hy + hh)
+            )
+        )
+        ctx.stroke(headPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
+
+        let fw = hw * 0.78
+        let fh = hh * 0.62
+        let fx = cx - fw / 2
+        let faceY = hy + hh * 0.19
+        let facePath = Path(roundedRect: CGRect(x: fx, y: faceY, width: fw, height: fh), cornerRadius: 14)
+        ctx.fill(
+            facePath,
+            with: .linearGradient(
+                Gradient(colors: [Color(hex: 0x0E1B3E), Color(hex: 0x1D2F6A)]),
+                startPoint: CGPoint(x: cx, y: faceY),
+                endPoint: CGPoint(x: cx, y: faceY + fh)
+            )
+        )
+
+        let eyeY = faceY + fh * 0.42
+        let eyeDx = fw * 0.22
+        let eyeH: CGFloat = blink ? 2.5 : fh * 0.24
+        let eyeW = fh * 0.18
+        for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
+            let ex = cx + sx * eyeDx
+            ctx.fill(
+                Path(roundedRect: CGRect(x: ex - eyeW / 2, y: eyeY - eyeH / 2, width: eyeW, height: eyeH), cornerRadius: eyeW / 2),
+                with: .color(Color(hex: 0x38BDF8))
+            )
+        }
+
+        let smileY = faceY + fh * 0.68
+        var smilePath = Path()
+        smilePath.addArc(center: CGPoint(x: cx, y: smileY), radius: fw * 0.15, startAngle: .degrees(18), endAngle: .degrees(162), clockwise: false)
+        ctx.stroke(smilePath, with: .color(Color(hex: 0x38BDF8)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+        let neckW = hw * 0.34
+        let neckH = h * 0.045
+        ctx.fill(Path(roundedRect: CGRect(x: cx - neckW / 2, y: hy + hh - 2, width: neckW, height: neckH + 4), cornerRadius: 4), with: .color(Color(hex: 0x94A3B8)))
+
+        let bw = hw * 0.78
+        let bh = h * 0.30
+        let bx = cx - bw / 2
+        let by = hy + hh + neckH - 1
+        let bodyRect = CGRect(x: bx, y: by, width: bw, height: bh)
+        let bodyPath = Path(roundedRect: bodyRect, cornerRadius: 18)
+
+        for (side, ang) in [(-1.0 as CGFloat, -waveRad * 0.45), (1.0 as CGFloat, waveRad)] {
+            ctx.drawLayer { layer in
+                let ax = side < 0 ? (bx + 2) : (bx + bw - 2)
+                let ay = by + bh * 0.25
+                let armLen = bh * 0.68
+                let handX = ax + side * CGFloat(cos(ang)) * armLen * 0.55
+                let handY = ay + CGFloat(sin(ang - Double.pi * 0.35)) * armLen * 0.65
+                var armPath = Path()
+                armPath.move(to: CGPoint(x: ax, y: ay))
+                armPath.addLine(to: CGPoint(x: handX, y: handY))
+                layer.stroke(armPath, with: .color(Color(hex: 0xCBD9F2)), style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
+                layer.fill(Path(ellipseIn: CGRect(x: handX - 7, y: handY - 7, width: 14, height: 14)), with: .color(Color(hex: 0x3B8BFF)))
+            }
+        }
+
+        ctx.fill(
+            bodyPath,
+            with: .linearGradient(
+                Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
+                startPoint: CGPoint(x: cx, y: by),
+                endPoint: CGPoint(x: cx, y: by + bh)
+            )
+        )
+        ctx.stroke(bodyPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
+
+        ctx.draw(
+            Text("Glitch Mail")
+                .font(.system(size: 10.5, weight: .heavy))
+                .foregroundColor(Color(hex: 0x1E3A8A)),
+            at: CGPoint(x: cx, y: by + bh * 0.24)
+        )
+
+        let envW = bw * 0.44
+        let envH = bh * 0.42
+        let envX = cx - envW / 2
+        let envY = by + bh * 0.42
+        let envPath = Path(roundedRect: CGRect(x: envX, y: envY, width: envW, height: envH), cornerRadius: 7)
+        ctx.fill(
+            envPath,
+            with: .linearGradient(
+                Gradient(colors: [Color(hex: 0x2563EB), Color(hex: 0x7C3AED)]),
+                startPoint: CGPoint(x: envX, y: envY),
+                endPoint: CGPoint(x: envX + envW, y: envY + envH)
+            )
+        )
+        var flap = Path()
+        flap.move(to: CGPoint(x: envX + 3, y: envY + 3))
+        flap.addLine(to: CGPoint(x: cx, y: envY + envH * 0.56))
+        flap.addLine(to: CGPoint(x: envX + envW - 3, y: envY + 3))
+        ctx.stroke(flap, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+
+        let footW = bw * 0.26
+        let footH = h * 0.06
+        let footY = by + bh - 2
+        for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
+            let fxPos = cx + sx * bw * 0.22 - footW / 2
+            ctx.fill(Path(roundedRect: CGRect(x: fxPos, y: footY, width: footW, height: footH), cornerRadius: 8), with: .color(Color(hex: 0x3B8BFF)))
+        }
     }
 }
 
@@ -11856,20 +11904,20 @@ private struct PanelBlockView: View {
             }
 
         case "button":
-            let tone = b.optString("tone")
-            let act: () -> Void = {
+            let btnTone = b.optString("tone")
+            let btnAction: () -> Void = {
                 ask(b.optString("confirm")) {
                     vm.panelAct(ref, doName: b.optString("do"), body: b.optObj("params")?.raw ?? [:])
                 }
             }
-            if tone == "ghost" {
-                GhostButton(text: b.optString("label"), action: act)
+            if btnTone == "ghost" {
+                GhostButton(text: b.optString("label"), action: btnAction)
             } else {
-                GButton(text: b.optString("label"), color: panelToneColor(tone, dark: dark), action: act)
+                GButton(text: b.optString("label"), color: panelToneColor(btnTone, dark: dark), action: btnAction)
             }
 
         case "download":
-            let params: [String: String] = {
+            let dlParams: [String: String] = {
                 var out: [String: String] = [:]
                 if let p = b.optObj("params") {
                     for (k, v) in p.raw where !(v is NSNull) {
@@ -11878,13 +11926,13 @@ private struct PanelBlockView: View {
                 }
                 return out
             }()
-            let act: () -> Void = {
-                vm.panelDownload(ref, kind: b.optString("kind"), params: params)
+            let dlAction: () -> Void = {
+                vm.panelDownload(ref, kind: b.optString("kind"), params: dlParams)
             }
             if b.optString("tone") == "ghost" {
-                GhostButton(text: b.optString("label"), action: act)
+                GhostButton(text: b.optString("label"), action: dlAction)
             } else {
-                GButton(text: b.optString("label"), action: act)
+                GButton(text: b.optString("label"), action: dlAction)
             }
 
         case "link":
@@ -12341,89 +12389,20 @@ private struct PFieldView: View {
                 }
 
             case "select", "chips":
-                let list = f.arrayOfArrays("options")
-                if !label.isEmpty {
-                    Text(label)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(GM.ink2(dark))
-                }
-                if list.count <= 4 {
-                    ForEach(Array(list.enumerated()), id: \.offset) { _, opt in
-                        let val = opt.first ?? ""
-                        let lbl = opt.count > 1 ? opt[1] : val
-                        Button(action: { values[k] = val }) {
-                            HStack(spacing: 8) {
-                                Image(systemName: v == val ? "largecircle.fill.circle" : "circle")
-                                    .foregroundColor(v == val ? GM.brand(dark) : GM.mute(dark))
-                                Text(lbl)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(GM.ink(dark))
-                                Spacer()
-                            }
-                            .padding(.vertical, 3)
-                        }
-                    }
-                } else {
-                    let curLabel = list.first(where: { ($0.first ?? "") == v }).flatMap { $0.count > 1 ? $0[1] : $0[0] } ?? v
-                    Menu {
-                        ForEach(Array(list.enumerated()), id: \.offset) { _, opt in
-                            let val = opt.first ?? ""
-                            let lbl = opt.count > 1 ? opt[1] : val
-                            Button(lbl) { values[k] = val }
-                        }
-                    } label: {
-                        HStack {
-                            Text(curLabel.isEmpty ? "Pilih…" : curLabel)
-                                .font(.system(size: 14))
-                                .foregroundColor(GM.ink(dark))
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                                .foregroundColor(GM.mute(dark))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(GM.line(dark), lineWidth: 1)
-                        )
-                    }
-                }
+                PSelectFieldView(
+                    label: label,
+                    options: f.arrayOfArrays("options"),
+                    current: v,
+                    onPick: { values[k] = $0 }
+                )
 
             case "multi":
-                let list = f.arrayOfArrays("options")
-                let chosen = Set(v.split(separator: ",").map(String.init).filter { !$0.isEmpty })
-                Text(label)
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundColor(GM.ink(dark))
-                HStack(spacing: 8) {
-                    PBtn(text: "Pilih semua", tone: "ghost") {
-                        values[k] = list.compactMap(\.first).joined(separator: ",")
-                    }
-                    PBtn(text: "Kosongkan", tone: "ghost") {
-                        values[k] = ""
-                    }
-                }
-                ForEach(Array(list.enumerated()), id: \.offset) { _, opt in
-                    let val = opt.first ?? ""
-                    let lbl = opt.count > 1 ? opt[1] : val
-                    let isOn = chosen.contains(val)
-                    Button(action: {
-                        var next = chosen
-                        if isOn { next.remove(val) } else { next.insert(val) }
-                        values[k] = list.compactMap(\.first).filter { next.contains($0) }.joined(separator: ",")
-                    }) {
-                        HStack(spacing: 8) {
-                            Image(systemName: isOn ? "checkmark.square.fill" : "square")
-                                .foregroundColor(isOn ? GM.brand(dark) : GM.mute(dark))
-                            Text(lbl)
-                                .font(.system(size: 13))
-                                .foregroundColor(GM.ink(dark))
-                            Spacer()
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
+                PMultiFieldView(
+                    label: label,
+                    options: f.arrayOfArrays("options"),
+                    current: v,
+                    onUpdate: { values[k] = $0 }
+                )
 
             case "copy":
                 PCopyView(vm: vm, label: label, value: v)
@@ -12509,6 +12488,109 @@ private struct PFieldView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct PSelectFieldView: View {
+    @Environment(\.colorScheme) private var scheme
+    let label: String
+    let options: [[String]]
+    let current: String
+    let onPick: (String) -> Void
+
+    var body: some View {
+        let dark = scheme == .dark
+        if !label.isEmpty {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(GM.ink2(dark))
+        }
+        if options.count <= 4 {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                let val = opt.first ?? ""
+                let lbl = opt.count > 1 ? opt[1] : val
+                Button(action: { onPick(val) }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: current == val ? "largecircle.fill.circle" : "circle")
+                            .foregroundColor(current == val ? GM.brand(dark) : GM.mute(dark))
+                        Text(lbl)
+                            .font(.system(size: 13))
+                            .foregroundColor(GM.ink(dark))
+                        Spacer()
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+        } else {
+            let curLabel = options.first(where: { ($0.first ?? "") == current }).flatMap { $0.count > 1 ? $0[1] : $0[0] } ?? current
+            Menu {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                    let val = opt.first ?? ""
+                    let lbl = opt.count > 1 ? opt[1] : val
+                    Button(lbl) { onPick(val) }
+                }
+            } label: {
+                HStack {
+                    Text(curLabel.isEmpty ? "Pilih…" : curLabel)
+                        .font(.system(size: 14))
+                        .foregroundColor(GM.ink(dark))
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .foregroundColor(GM.mute(dark))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(GM.line(dark), lineWidth: 1)
+                )
+            }
+        }
+    }
+}
+
+private struct PMultiFieldView: View {
+    @Environment(\.colorScheme) private var scheme
+    let label: String
+    let options: [[String]]
+    let current: String
+    let onUpdate: (String) -> Void
+
+    var body: some View {
+        let dark = scheme == .dark
+        let chosen = Set(current.split(separator: ",").map(String.init).filter { !$0.isEmpty })
+        Text(label)
+            .font(.system(size: 14, weight: .heavy))
+            .foregroundColor(GM.ink(dark))
+        HStack(spacing: 8) {
+            PBtn(text: "Pilih semua", tone: "ghost") {
+                onUpdate(options.compactMap(\.first).joined(separator: ","))
+            }
+            PBtn(text: "Kosongkan", tone: "ghost") {
+                onUpdate("")
+            }
+        }
+        ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+            let val = opt.first ?? ""
+            let lbl = opt.count > 1 ? opt[1] : val
+            let isOn = chosen.contains(val)
+            Button(action: {
+                var next = chosen
+                if isOn { next.remove(val) } else { next.insert(val) }
+                onUpdate(options.compactMap(\.first).filter { next.contains($0) }.joined(separator: ","))
+            }) {
+                HStack(spacing: 8) {
+                    Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                        .foregroundColor(isOn ? GM.brand(dark) : GM.mute(dark))
+                    Text(lbl)
+                        .font(.system(size: 13))
+                        .foregroundColor(GM.ink(dark))
+                    Spacer()
+                }
+                .padding(.vertical, 2)
             }
         }
     }
