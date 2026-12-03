@@ -15,8 +15,8 @@ import CryptoKit
 
 enum GMConfig {
     static let baseURL = "https://glitchmods.com/Setoremail/"
-    static let versionCode = "4"
-    static let versionName = "4.0"
+    static let versionCode = "6"
+    static let versionName = "6.0"
     static let bundleId = "com.glitchmods.glitchmail"
     static let callbackScheme = "glitchmail"
 }
@@ -103,6 +103,37 @@ enum GM {
     static func tileSlate(_ dark: Bool) -> GMTile {
         dark ? GMTile(bg: Color(hex: 0x1E293B), fg: Color(hex: 0x94A3B8)) : GMTile(bg: Color(hex: 0xEEF1F6), fg: Color(hex: 0x64748B))
     }
+
+    static func soft(_ dark: Bool) -> Color { dark ? Color(hex: 0x1A2442) : Color(hex: 0xF8FAFF) }
+    static func softLine(_ dark: Bool) -> Color { dark ? Color(hex: 0x243250) : Color(hex: 0xDBE8FF) }
+    static func stepLine(_ dark: Bool) -> Color { dark ? Color(hex: 0x243250) : Color(hex: 0xE1EAFB) }
+    static func vioSoft(_ dark: Bool) -> Color { dark ? Color(hex: 0x241A3D) : Color(hex: 0xF7F2FF) }
+    static func vioLine(_ dark: Bool) -> Color { dark ? Color(hex: 0x3A2A5E) : Color(hex: 0xE6D9FB) }
+    static func violet(_ dark: Bool) -> Color { dark ? Color(hex: 0xC084FC) : Color(hex: 0x7C3AED) }
+    static let vioLabel = Color(hex: 0xA78BFA)
+}
+
+enum Lux {
+    static func gold(_ dark: Bool) -> Color { dark ? Color(hex: 0xF6D06F) : Color(hex: 0xE9B949) }
+    static func goldDeep(_ dark: Bool) -> Color { dark ? Color(hex: 0xF6D06F) : Color(hex: 0xC98A12) }
+
+    static let goldBrushColors: [Color] = [Color(hex: 0xF8DF8E), Color(hex: 0xE9B949), Color(hex: 0xC98A12)]
+    static let goldBrush = LinearGradient(
+        colors: goldBrushColors,
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+    static let goldDiag = LinearGradient(
+        colors: [Color(hex: 0xFBE9A6), Color(hex: 0xE9B949), Color(hex: 0xB87A0C)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+    static let goldVert = LinearGradient(
+        colors: [Color(hex: 0xF8DF8E), Color(hex: 0xC98A12)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let nightColors: [Color] = [Color(hex: 0x0A1544), Color(hex: 0x1B3BB8), Color(hex: 0x5A3FD8)]
 }
 
 extension Color {
@@ -111,6 +142,21 @@ extension Color {
         let g = Double((hex >> 8) & 0xFF) / 255.0
         let b = Double(hex & 0xFF) / 255.0
         self.init(.sRGB, red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    func blended(with other: Color, fraction: Double) -> Color {
+        let f = min(1.0, max(0.0, fraction))
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 1
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 1
+        UIColor(self).getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        UIColor(other).getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return Color(
+            .sRGB,
+            red: Double(r1) + (Double(r2) - Double(r1)) * f,
+            green: Double(g1) + (Double(g2) - Double(g1)) * f,
+            blue: Double(b1) + (Double(b2) - Double(b1)) * f,
+            opacity: Double(a1) + (Double(a2) - Double(a1)) * f
+        )
     }
 }
 
@@ -453,6 +499,17 @@ final class GMStore {
         set { defaults.set(newValue, forKey: "gm_fcm") }
     }
 
+    var pendingRef: String? {
+        get { defaults.string(forKey: "gm_pending_ref") }
+        set {
+            if let v = newValue, !v.isEmpty {
+                defaults.set(v, forKey: "gm_pending_ref")
+            } else {
+                defaults.removeObject(forKey: "gm_pending_ref")
+            }
+        }
+    }
+
     var deviceId: String {
         if let saved = defaults.string(forKey: "gm_device_id"), saved.count == 24 {
             return saved
@@ -780,6 +837,38 @@ func urlEncode(_ s: String) -> String {
     s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
 }
 
+func tglWib(_ ts: Int64) -> String {
+    let months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    let date = Date(timeIntervalSince1970: TimeInterval(ts))
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 7 * 3600) ?? TimeZone(identifier: "Asia/Jakarta") ?? .current
+    let comps = cal.dateComponents([.day, .month, .year, .hour, .minute], from: date)
+    let d = comps.day ?? 1
+    let mIdx = max(0, min(11, (comps.month ?? 1) - 1))
+    let y = comps.year ?? 2026
+    let h = comps.hour ?? 0
+    let minVal = comps.minute ?? 0
+    return String(format: "%d %@ %d, %02d:%02d", d, months[mIdx], y, h, minVal)
+}
+
+func richText(_ s: String, boldColor: Color, baseColor: Color) -> Text {
+    let parts = s.components(separatedBy: "**")
+    if parts.count < 3 {
+        return Text(s).foregroundColor(baseColor)
+    }
+    var acc = Text("")
+    for (i, part) in parts.enumerated() {
+        let piece: Text
+        if i % 2 == 1 {
+            piece = Text(part).fontWeight(.bold).foregroundColor(boldColor)
+        } else {
+            piece = Text(part).foregroundColor(baseColor)
+        }
+        acc = acc + piece
+    }
+    return acc
+}
+
 @MainActor
 enum GMHaptic {
     static func light() {
@@ -951,6 +1040,7 @@ final class AppViewModel: ObservableObject {
     @Published var authMode: AuthMode = .login
     @Published var authEmail: String = ""
     @Published var authInfo: String? = nil
+    @Published var pendingRef: String? = nil
 
     @Published var tab: Int = 0
     @Published var stack: [AppRoute] = []
@@ -970,12 +1060,15 @@ final class AppViewModel: ObservableObject {
     @Published var memberChat = ChatState()
     @Published var staffChat = ChatState()
     @Published var staffThreadId: Int = 0
+    @Published var chatUploading: Bool = false
 
     private var extras: [String: String] = [:]
     private var endpoints: [String: String] = [:]
     private var actions: [String: String] = [:]
     private var pendingPushUrl: String? = nil
     private var pendingGoogleKind: String = "ticket"
+    private var googleRef: String = ""
+    private var lastChatTypingAt: TimeInterval = 0
     private var pollTask: Task<Void, Never>? = nil
 
     var preferredScheme: ColorScheme? {
@@ -1004,6 +1097,7 @@ final class AppViewModel: ObservableObject {
 
     init() {
         themeMode = store.theme
+        pendingRef = store.pendingRef
         GMFontLoader.shared.preload()
         start()
         startBackgroundMonitor()
@@ -1070,7 +1164,7 @@ final class AppViewModel: ObservableObject {
             } else {
                 googleClientId = nil
             }
-            let curVersion = Int(GMConfig.versionCode) ?? 3
+            let curVersion = Int(GMConfig.versionCode) ?? 6
             if !s.serverOn {
                 screen = .maintenance(s)
             } else if s.minCode > curVersion {
@@ -1171,6 +1265,25 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func onReferralLink(_ raw: String?) {
+        let c = String((raw ?? "").filter { $0.isLetter || $0.isNumber }.lowercased().prefix(12))
+        guard !c.isEmpty else { return }
+        if store.token != nil {
+            dialog = DialogInfo(title: "Kamu sudah punya akun", message: "Kode referal hanya berlaku untuk pendaftaran akun baru.", ok: false)
+            return
+        }
+        store.pendingRef = c
+        pendingRef = c
+        loginError = nil
+        authInfo = nil
+        authMode = .register
+    }
+
+    private func clearPendingRef() {
+        store.pendingRef = nil
+        pendingRef = nil
+    }
+
     private func finishLogin(_ j: JObj) {
         if let tok = j.str("token") {
             store.token = tok
@@ -1178,7 +1291,12 @@ final class AppViewModel: ObservableObject {
         need2fa = false
         pendingGoogle = nil
         authMode = .login
+        clearPendingRef()
         enterApp()
+        let note = j.optString("ref_note")
+        if !note.isEmpty {
+            dialog = DialogInfo(title: "Info referral", message: note, ok: false)
+        }
     }
 
     func login(email: String, password: String, code: String) {
@@ -1209,13 +1327,18 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func loginWithGoogle() {
+    func loginWithGoogle(ref: String = "") {
         guard !loginBusy else { return }
         guard let cid = googleClientId, !cid.isEmpty else {
             loginError = "Login Google belum diaktifkan di website."
             return
         }
-        guard let authURL = URL(string: GMConfig.baseURL + "google_login.php?app=1") else {
+        googleRef = String(ref.filter { $0.isLetter || $0.isNumber }.lowercased().prefix(12))
+        var urlStr = GMConfig.baseURL + "google_login.php?app=1&hw=" + urlEncode(store.deviceId)
+        if !googleRef.isEmpty {
+            urlStr += "&ref=" + urlEncode(googleRef)
+        }
+        guard let authURL = URL(string: urlStr) else {
             loginError = "URL login Google tidak valid."
             return
         }
@@ -1236,12 +1359,22 @@ final class AppViewModel: ObservableObject {
     }
 
     func handleIncomingURL(_ url: URL) {
-        guard url.scheme?.lowercased() == GMConfig.callbackScheme,
-              url.host?.lowercased() == "google" else { return }
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let ticket = comps?.queryItems?.first(where: { $0.name == "ticket" })?.value
-        let errorMsg = comps?.queryItems?.first(where: { $0.name == "error" })?.value
-        onGoogleReturn(ticket: ticket, error: errorMsg)
+        if scheme == GMConfig.callbackScheme {
+            if host == "google" {
+                let ticket = comps?.queryItems?.first(where: { $0.name == "ticket" })?.value
+                let errorMsg = comps?.queryItems?.first(where: { $0.name == "error" })?.value
+                onGoogleReturn(ticket: ticket, error: errorMsg)
+            } else if host == "ref" {
+                let code = comps?.queryItems?.first(where: { $0.name == "code" || $0.name == "c" })?.value
+                onReferralLink(code)
+            }
+        } else if url.path.lowercased().hasSuffix("r.php") {
+            let code = comps?.queryItems?.first(where: { $0.name == "c" || $0.name == "code" })?.value
+            onReferralLink(code)
+        }
     }
 
     func onGoogleReturn(ticket: String?, error: String?) {
@@ -1274,11 +1407,14 @@ final class AppViewModel: ObservableObject {
             kind: value,
             "device_name": deviceName()
         ]
+        if !googleRef.isEmpty { body["ref"] = googleRef }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { body["code"] = trimmed }
         let r = await api.call("google_login.php", body: body, auth: false)
         switch r {
-        case .ok(let j): finishLogin(j)
+        case .ok(let j):
+            googleRef = ""
+            finishLogin(j)
         case .maintenance(let s): screen = .maintenance(s)
         case .updateRequired(let s): screen = .update(s)
         case .error(let errCode, let msg):
@@ -1536,11 +1672,11 @@ final class AppViewModel: ObservableObject {
                 sload("overview")
             }
             let w = ok.optObj("welcome")
-            if !store.welcomeDone && !isStaff && w?.optBool("on") == true {
+            if !store.welcomeDone {
                 store.welcomeDone = true
-                welcomeVisible = true
-            } else if !store.welcomeDone && isStaff {
-                store.welcomeDone = true
+                if w?.optBool("on", true) != false {
+                    welcomeVisible = true
+                }
             }
         }
     }
@@ -1834,9 +1970,63 @@ final class AppViewModel: ObservableObject {
             }
             var f = chatFields(staff: staff, action: "upload")
             f["kind"] = "image"
+            chatUploading = true
+            defer { chatUploading = false }
             let r = await api.multipart("chat.php", fields: f, fileField: "file", fileName: "foto.jpg", mime: "image/jpeg", data: jpeg)
             chatResult(r, staff: staff)
         }
+    }
+
+    func chatVoice(staff: Bool, data: Data, durSec: Int) {
+        Task {
+            var f = chatFields(staff: staff, action: "upload")
+            f["kind"] = "audio"
+            f["dur"] = "\(max(1, durSec))"
+            chatUploading = true
+            defer { chatUploading = false }
+            let r = await api.multipart("chat.php", fields: f, fileField: "file", fileName: "vn.m4a", mime: "audio/mp4", data: data)
+            chatResult(r, staff: staff)
+        }
+    }
+
+    func chatTyping(staff: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastChatTypingAt < 3.0 { return }
+        lastChatTypingAt = now
+        Task {
+            _ = await api.form("chat.php", fields: chatFields(staff: staff, action: "typing"))
+        }
+    }
+
+    func chatAudioFile(msgId: Int64) async -> URL? {
+        let fm = FileManager.default
+        guard let cacheDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = cacheDir.appendingPathComponent("vn", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let m4aURL = dir.appendingPathComponent("m\(msgId).m4a")
+        if fm.fileExists(atPath: m4aURL.path),
+           ((try? fm.attributesOfItem(atPath: m4aURL.path)[.size] as? NSNumber)?.intValue ?? 0) > 0 {
+            return m4aURL
+        }
+        let r = await api.download("staff.php?a=chat_file&m=\(msgId)")
+        if case .file(let data, let name, let mime) = r, !data.isEmpty {
+            let lowName = name.lowercased()
+            let lowMime = mime.lowercased()
+            let ext: String
+            if lowName.hasSuffix(".mp3") || lowMime.contains("mpeg") { ext = "mp3" }
+            else if lowName.hasSuffix(".wav") || lowMime.contains("wav") { ext = "wav" }
+            else if lowName.hasSuffix(".aac") || lowMime.contains("aac") { ext = "aac" }
+            else if lowName.hasSuffix(".ogg") || lowMime.contains("ogg") { ext = "ogg" }
+            else { ext = "m4a" }
+            let target = (ext == "m4a") ? m4aURL : dir.appendingPathComponent("m\(msgId).\(ext)")
+            do {
+                try data.write(to: target, options: .atomic)
+                return target
+            } catch {
+                return nil
+            }
+        }
+        return nil
     }
 
     func chatEnd() {
@@ -1954,6 +2144,172 @@ struct GMShimmerModifier: ViewModifier {
     }
 }
 
+struct GMShineOnceModifier: ViewModifier {
+    var delay: Double = 0.45
+    var duration: Double = 1.05
+    @State private var phase: CGFloat = -0.5
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 80)
+                    let h = max(geo.size.height, 40)
+                    if phase > -0.49 && phase < 1.49 {
+                        Rectangle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.clear, Color.white.opacity(0.32), Color.clear],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: w * 0.52, height: h * 1.8)
+                            .rotationEffect(.degrees(18))
+                            .offset(x: phase * w - w * 0.15, y: -h * 0.4)
+                    }
+                }
+                .clipped()
+                .allowsHitTesting(false)
+            )
+            .task {
+                if delay > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: duration)) {
+                    phase = 1.5
+                }
+            }
+    }
+}
+
+struct GMRevealTitleModifier: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(x: shown ? 0 : -36)
+            .onAppear {
+                guard !shown else { return }
+                withAnimation(.spring(response: 0.54, dampingFraction: 0.72)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+struct GMCascadeModifier: ViewModifier {
+    let index: Int
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 34)
+            .scaleEffect(shown ? 1 : 0.56)
+            .rotationEffect(.degrees(shown ? 0 : -8))
+            .onAppear {
+                guard !shown else { return }
+                let delay = min(Double(max(0, index)) * 0.055, 0.44)
+                withAnimation(.spring(response: 0.46, dampingFraction: 0.56).delay(delay)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+struct GMAuroraSheenModifier: ViewModifier {
+    let colorA: Color
+    let colorB: Color
+    @State private var startDate = Date()
+
+    func body(content: Content) -> some View {
+        content.background(
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                let elapsed = tl.date.timeIntervalSince(startDate)
+                let p1 = (elapsed.truncatingRemainder(dividingBy: 9.0)) / 9.0
+                let p2 = (elapsed.truncatingRemainder(dividingBy: 6.5)) / 6.5
+                let a1 = p1 * Double.pi * 2.0
+                let a2 = -p2 * Double.pi * 2.0
+                Canvas { ctx, size in
+                    let w = size.width
+                    let h = size.height
+                    let c1 = CGPoint(
+                        x: w * (0.28 + 0.34 * cos(a1)),
+                        y: h * (0.35 + 0.30 * sin(a1))
+                    )
+                    let r1 = max(w, h) * 0.70
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: c1.x - r1, y: c1.y - r1, width: r1 * 2, height: r1 * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [colorA, .clear]),
+                            center: c1,
+                            startRadius: 0,
+                            endRadius: r1
+                        )
+                    )
+                    let c2 = CGPoint(
+                        x: w * (0.72 + 0.30 * cos(a2)),
+                        y: h * (0.65 + 0.28 * sin(a2))
+                    )
+                    let r2 = max(w, h) * 0.62
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: c2.x - r2, y: c2.y - r2, width: r2 * 2, height: r2 * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [colorB, .clear]),
+                            center: c2,
+                            startRadius: 0,
+                            endRadius: r2
+                        )
+                    )
+                }
+            }
+            .allowsHitTesting(false)
+            .onAppear { startDate = Date() }
+        )
+    }
+}
+
+struct GMLuxAmbientView: View {
+    let dark: Bool
+    @State private var startDate = Date()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tl in
+            let elapsed = tl.date.timeIntervalSince(startDate)
+            let p1 = (elapsed.truncatingRemainder(dividingBy: 14.0)) / 14.0 * Double.pi * 2.0
+            let p2 = (elapsed.truncatingRemainder(dividingBy: 19.0)) / 19.0 * Double.pi * 2.0
+            let k = dark ? 0.22 : 0.16
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let pBlue = CGPoint(x: w * (0.18 + 0.12 * cos(p1)), y: h * (0.14 + 0.08 * sin(p1)))
+                let rBlue = w * 0.85
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: pBlue.x - rBlue, y: pBlue.y - rBlue, width: rBlue * 2, height: rBlue * 2)),
+                    with: .radialGradient(Gradient(colors: [Color(hex: 0x3B8BFF).opacity(k), .clear]), center: pBlue, startRadius: 0, endRadius: rBlue)
+                )
+                let pVio = CGPoint(x: w * (0.85 - 0.12 * sin(p2)), y: h * (0.48 + 0.10 * cos(p2)))
+                let rVio = w * 0.78
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: pVio.x - rVio, y: pVio.y - rVio, width: rVio * 2, height: rVio * 2)),
+                    with: .radialGradient(Gradient(colors: [Color(hex: 0x9B5CF6).opacity(k * 0.85), .clear]), center: pVio, startRadius: 0, endRadius: rVio)
+                )
+                let pGold = CGPoint(x: w * (0.35 + 0.15 * sin(p1)), y: h * 0.86)
+                let rGold = w * 0.65
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: pGold.x - rGold, y: pGold.y - rGold, width: rGold * 2, height: rGold * 2)),
+                    with: .radialGradient(Gradient(colors: [Color(hex: 0xE9B949).opacity(k * 0.55), .clear]), center: pGold, startRadius: 0, endRadius: rGold)
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear { startDate = Date() }
+    }
+}
+
 extension View {
     func gmRise(_ index: Int = 0) -> some View {
         modifier(GMRiseModifier(index: index))
@@ -1961,6 +2317,26 @@ extension View {
 
     func gmShimmer(dark: Bool) -> some View {
         modifier(GMShimmerModifier(dark: dark))
+    }
+
+    func gmShineOnce(delay: Double = 0.45, duration: Double = 1.05) -> some View {
+        modifier(GMShineOnceModifier(delay: delay, duration: duration))
+    }
+
+    func gmRevealTitle() -> some View {
+        modifier(GMRevealTitleModifier())
+    }
+
+    func gmCascade(_ index: Int = 0) -> some View {
+        modifier(GMCascadeModifier(index: index))
+    }
+
+    func gmAuroraSheen(_ colorA: Color = Color.white.opacity(0.14), _ colorB: Color = Color(hex: 0xB794F6).opacity(0.22)) -> some View {
+        modifier(GMAuroraSheenModifier(colorA: colorA, colorB: colorB))
+    }
+
+    func gmLuxAmbient(dark: Bool) -> some View {
+        background(GMLuxAmbientView(dark: dark).ignoresSafeArea())
     }
 }
 
@@ -2036,6 +2412,28 @@ struct AnimatedIntText: View {
     }
 }
 
+struct GlassIconButton: View {
+    let icon: String
+    var size: CGFloat = 34
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.12))
+                Circle()
+                    .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.44, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: size, height: size)
+        }
+        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+    }
+}
+
 struct GCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     let content: Content
@@ -2058,16 +2456,17 @@ struct GCard<Content: View>: View {
                 .stroke(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(dark ? 0.08 : 0.75),
-                            GM.line(dark)
+                            GM.brand(dark).opacity(0.30),
+                            GM.line(dark),
+                            Lux.gold(dark).opacity(0.42)
                         ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     ),
                     lineWidth: 1
                 )
         )
-        .shadow(color: GM.cardShadow(dark), radius: 14, x: 0, y: 6)
+        .shadow(color: GM.brand(dark).opacity(dark ? 0.24 : 0.14), radius: 10, x: 0, y: 5)
     }
 }
 
@@ -2079,22 +2478,51 @@ struct TileView: View {
     @State private var popped = false
 
     var body: some View {
-        let dark = scheme == .dark
+        let radius = size * 0.32
+        let top = tile.fg.blended(with: .white, fraction: 0.22)
+        let bottom = tile.fg.blended(with: .black, fraction: 0.20)
         ZStack {
-            RoundedRectangle(cornerRadius: size / 3, style: .continuous)
-                .fill(tile.bg)
-            RoundedRectangle(cornerRadius: size / 3, style: .continuous)
-                .stroke(Color.white.opacity(dark ? 0.07 : 0.6), lineWidth: 1)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.38), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: size * 0.55)
+                Spacer(minLength: 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.70), Color.white.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+
             Image(systemName: icon)
-                .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundColor(tile.fg)
+                .font(.system(size: size * 0.48, weight: .bold))
+                .foregroundColor(Color.black.opacity(0.22))
+                .offset(y: 1.5)
+
+            Image(systemName: icon)
+                .font(.system(size: size * 0.48, weight: .bold))
+                .foregroundColor(.white)
         }
         .frame(width: size, height: size)
-        .shadow(color: tile.fg.opacity(dark ? 0.14 : 0.08), radius: 6, x: 0, y: 3)
-        .scaleEffect(popped ? 1.0 : 0.62)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .gmShineOnce(delay: 0.5, duration: 0.9)
+        .shadow(color: tile.fg.opacity(0.55), radius: size * 0.20, x: 0, y: size * 0.12)
+        .scaleEffect(popped ? 1.0 : 0.55)
         .onAppear {
             guard !popped else { return }
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.56)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.45)) {
                 popped = true
             }
         }
@@ -2436,9 +2864,14 @@ struct SectionTitle: View {
     let text: String
 
     var body: some View {
-        Text(text)
-            .font(GMFontLoader.shared.font(16, weight: .heavy))
-            .foregroundColor(GM.ink(scheme == .dark))
+        HStack(spacing: 9) {
+            Capsule()
+                .fill(Lux.goldVert)
+                .frame(width: 4, height: 17)
+            Text(text)
+                .font(GMFontLoader.shared.font(16, weight: .heavy))
+                .foregroundColor(GM.ink(scheme == .dark))
+        }
     }
 }
 
@@ -2721,13 +3154,13 @@ struct MenuGridView: View {
     var body: some View {
         let dark = scheme == .dark
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: perRow)
-        LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(items) { item in
+        LazyVGrid(columns: columns, spacing: 18) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                 Button(action: item.action) {
-                    VStack(spacing: 6) {
-                        TileView(icon: item.icon, tile: item.tile, size: 46)
+                    VStack(spacing: 7) {
+                        TileView(icon: item.icon, tile: item.tile, size: 56)
                         Text(item.label)
-                            .font(GMFontLoader.shared.font(11, weight: .medium))
+                            .font(GMFontLoader.shared.font(11.5, weight: .bold))
                             .foregroundColor(GM.ink2(dark))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -2735,6 +3168,7 @@ struct MenuGridView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(GMPressableStyle(scale: 0.92, haptic: true))
+                .gmCascade(idx)
             }
         }
     }
@@ -2762,7 +3196,7 @@ struct SubScaffold<Content: View>: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(GM.ink(dark))
                             .frame(width: 38, height: 38)
-                            .background(GM.bg(dark).opacity(0.7))
+                            .background(GM.bg(dark).opacity(0.75))
                             .clipShape(Circle())
                     }
                     .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
@@ -2771,11 +3205,26 @@ struct SubScaffold<Content: View>: View {
                         .font(GMFontLoader.shared.font(18, weight: .heavy))
                         .foregroundColor(GM.ink(dark))
                         .lineLimit(1)
+                        .gmRevealTitle()
                     Spacer()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.clear,
+                                GM.brand(dark).opacity(0.55),
+                                Lux.gold(dark).opacity(0.75),
+                                GM.tileViolet(dark).fg.opacity(0.55),
+                                Color.clear
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 2)
             }
             .background(GM.card(dark))
 
@@ -2785,7 +3234,7 @@ struct SubScaffold<Content: View>: View {
                 }
                 .padding(16)
             }
-            .background(GM.bg(dark))
+            .gmLuxAmbient(dark: dark)
         }
         .background(GM.bg(dark).ignoresSafeArea())
     }
@@ -3385,31 +3834,394 @@ struct InfoScreen: View {
     }
 }
 
-struct MaintenanceScreen: View {
-    @Environment(\.colorScheme) private var scheme
-    let state: ServerState
-    let onRetry: () -> Void
-    @State private var tick: Int = 0
+private struct CdBoxView: View {
+    let value: Int64
+    let label: String
+    var done: Bool = false
 
     var body: some View {
-        let dark = scheme == .dark
-        let rem = (tick >= 0 && state.countdown) ? state.remainingSec() : nil
-        let text: String? = rem.map { sec in
-            String(format: "%02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60)
+        VStack(spacing: 3) {
+            Text(String(format: "%02d", value))
+                .font(GMFontLoader.shared.font(24, weight: .heavy))
+                .monospacedDigit()
+                .foregroundColor(done ? Color(hex: 0x86EFAC) : .white)
+                .id(value)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .top).combined(with: .opacity),
+                    removal: .move(edge: .bottom).combined(with: .opacity)
+                ))
+                .animation(.easeOut(duration: 0.22), value: value)
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(1.2)
+                .foregroundColor(Color.white.opacity(0.68))
         }
-        InfoScreen(
-            icon: "wrench.and.screwdriver.fill",
-            tile: GM.tileRose(dark),
-            title: state.title.isEmpty ? "Aplikasi sedang maintenance" : state.title,
-            message: state.message,
-            countdown: text,
-            actionLabel: "Cek lagi",
-            onAction: onRetry
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
+        .background(Color.white.opacity(0.11))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.22), lineWidth: 1)
         )
-        .task(id: state) {
+    }
+}
+
+struct MaintPanelView: View {
+    let title: String
+    let message: String
+    let untilTs: Int64?
+    let nowTs: Int64
+    var countdown: Bool = true
+    var tag: String = "SEDANG MAINTENANCE"
+    var onDone: (() -> Void)? = nil
+
+    @State private var baseUptime = ProcessInfo.processInfo.systemUptime
+    @State private var rem: Int64? = nil
+    @State private var doneFired = false
+    @State private var startDate = Date()
+
+    var body: some View {
+        let u = untilTs
+        let estStr = (u ?? 0) > 0 ? tglWib(u!) : nil
+        let showCd = countdown && rem != nil && (u ?? 0) > 0
+
+        ZStack {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                let elapsed = tl.date.timeIntervalSince(startDate)
+                let sweepDeg = (elapsed.truncatingRemainder(dividingBy: 11.0) / 11.0) * 360.0
+                let pulseT = 0.55 + 0.45 * abs(sin(elapsed * Double.pi / 2.0))
+                let stripeP = elapsed.truncatingRemainder(dividingBy: 1.4) / 1.4
+                let sparkT = elapsed.truncatingRemainder(dividingBy: 3.4) / 3.4
+
+                Canvas { ctx, size in
+                    let w = size.width
+                    let h = size.height
+                    let cx = w * 0.5
+                    let cy = h * 0.36
+                    let r = max(w, h) * 0.72
+
+                    ctx.drawLayer { layer in
+                        layer.translateBy(x: cx, y: cy)
+                        layer.rotate(by: .degrees(sweepDeg))
+                        let radA = -0.35
+                        let radB = 0.35
+                        var cone = Path()
+                        cone.move(to: .zero)
+                        cone.addLine(to: CGPoint(x: cos(radA) * r, y: sin(radA) * r))
+                        cone.addLine(to: CGPoint(x: cos(radB) * r, y: sin(radB) * r))
+                        cone.closeSubpath()
+                        layer.fill(
+                            cone,
+                            with: .radialGradient(
+                                Gradient(colors: [Color(hex: 0xFDE68A).opacity(0.11), .clear]),
+                                center: .zero,
+                                startRadius: 0,
+                                endRadius: r
+                            )
+                        )
+                    }
+
+                    let topGlowC = CGPoint(x: cx, y: h * 0.28)
+                    let topGlowR = w * 0.42
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: topGlowC.x - topGlowR, y: topGlowC.y - topGlowR, width: topGlowR * 2, height: topGlowR * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [Color(hex: 0x60A5FA).opacity(0.24 * pulseT), .clear]),
+                            center: topGlowC,
+                            startRadius: 0,
+                            endRadius: topGlowR
+                        )
+                    )
+
+                    for i in 0..<6 {
+                        let p = (sparkT + Double(i) / 6.0).truncatingRemainder(dividingBy: 1.0)
+                        let sx = w * (0.14 + Double(i) * 0.14)
+                        let sy = h * (0.85 - p * 0.72)
+                        let sa = sin(p * Double.pi) * 0.55
+                        let sr = 3.0 + Double(i % 3) * 1.5
+                        let c = (i % 2 == 0) ? Color(hex: 0xFDE68A).opacity(sa) : Color(hex: 0xFBBF24).opacity(sa * 0.8)
+                        ctx.fill(Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2)), with: .color(c))
+                    }
+
+                    let barY = h - 7.0
+                    let barRect = CGRect(x: 24, y: barY, width: max(0, w - 48), height: 5)
+                    if barRect.width > 0 {
+                        let shift = stripeP * 24.0
+                        ctx.drawLayer { barLayer in
+                            barLayer.clip(to: Path(roundedRect: barRect, cornerRadius: 3))
+                            var x = -24.0 + shift
+                            while x < w + 24.0 {
+                                var p = Path()
+                                p.move(to: CGPoint(x: x, y: barY + 5))
+                                p.addLine(to: CGPoint(x: x + 10, y: barY + 5))
+                                p.addLine(to: CGPoint(x: x + 16, y: barY))
+                                p.addLine(to: CGPoint(x: x + 6, y: barY))
+                                p.closeSubpath()
+                                barLayer.fill(p, with: .color(Color(hex: 0xFBBF24).opacity(0.85)))
+                                x += 24.0
+                            }
+                        }
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+
+            VStack(spacing: 14) {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                    let elapsed = tl.date.timeIntervalSince(startDate)
+                    let g1 = (elapsed.truncatingRemainder(dividingBy: 9.0) / 9.0) * 360.0
+                    let g2 = -(elapsed.truncatingRemainder(dividingBy: 6.0) / 6.0) * 360.0
+                    let g3 = (elapsed.truncatingRemainder(dividingBy: 5.0) / 5.0) * 360.0
+                    let wobbleS = 0.5 - 0.5 * cos(elapsed * Double.pi / 1.1)
+                    let wrenchDeg = -18.0 + 32.0 * wobbleS
+                    let wrenchY = -6.0 * wobbleS
+                    let dotCycle = 0.5 - 0.5 * cos(elapsed * Double.pi / 0.8)
+
+                    VStack(spacing: 12) {
+                        ZStack {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 74, weight: .bold))
+                                .foregroundColor(Color.white.opacity(0.26))
+                                .rotationEffect(.degrees(g1))
+
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 42, weight: .bold))
+                                .foregroundColor(Color(hex: 0x93C5FD).opacity(0.28))
+                                .rotationEffect(.degrees(g2))
+                                .offset(x: 42, y: -22)
+
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundColor(Color(hex: 0xC4B5FD).opacity(0.32))
+                                .rotationEffect(.degrees(g3))
+                                .offset(x: -44, y: 20)
+
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0xF59E0B), Color(hex: 0xD97706)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 52, height: 52)
+                                .overlay(
+                                    Image(systemName: "wrench.and.screwdriver.fill")
+                                        .font(.system(size: 24, weight: .bold))
+                                        .foregroundColor(.white)
+                                )
+                                .rotationEffect(.degrees(wrenchDeg))
+                                .offset(y: wrenchY)
+                                .shadow(color: Color(hex: 0xF59E0B).opacity(0.45), radius: 10, x: 0, y: 4)
+                        }
+                        .frame(width: 140, height: 104)
+
+                        HStack(spacing: 8) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color(hex: 0xFDE68A).opacity(max(0, 0.55 - dotCycle * 0.55)))
+                                    .frame(width: 8 + dotCycle * 10, height: 8 + dotCycle * 10)
+                                Circle()
+                                    .fill(Color(hex: 0xFBBF24))
+                                    .frame(width: 8, height: 8)
+                            }
+                            .frame(width: 18, height: 18)
+
+                            Text(tag)
+                                .font(.system(size: 11, weight: .heavy))
+                                .tracking(1.6)
+                                .foregroundColor(Color(hex: 0xFDE68A))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                    }
+                }
+
+                Text(title.isEmpty ? "Sedang Maintenance" : title)
+                    .font(GMFontLoader.shared.font(22, weight: .heavy))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+
+                richText(
+                    message.isEmpty ? "Sistem sedang dalam peningkatan. Mohon tunggu sebentar." : message,
+                    boldColor: Color(hex: 0xFDE68A),
+                    baseColor: Color.white.opacity(0.92)
+                )
+                .font(GMFontLoader.shared.font(14))
+                .lineSpacing(4)
+                .multilineTextAlignment(.center)
+
+                if showCd, let remVal = rem {
+                    if remVal > 0 {
+                        let d = remVal / 86400
+                        let h = (remVal % 86400) / 3600
+                        let m = (remVal % 3600) / 60
+                        let s = remVal % 60
+                        HStack(spacing: 8) {
+                            if d > 0 { CdBoxView(value: d, label: "HARI") }
+                            CdBoxView(value: h, label: "JAM")
+                            CdBoxView(value: m, label: "MENIT")
+                            CdBoxView(value: s, label: "DETIK")
+                        }
+                        .padding(.top, 4)
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundColor(Color(hex: 0x86EFAC))
+                            Text("Waktu habis · memeriksa server…")
+                                .font(GMFontLoader.shared.font(13, weight: .bold))
+                                .foregroundColor(Color(hex: 0x86EFAC))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(Capsule())
+                    }
+                }
+
+                if let estStr = estStr {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color.white.opacity(0.76))
+                        Text("Perkiraan selesai: \(estStr) WIB")
+                            .font(GMFontLoader.shared.font(12, weight: .semibold))
+                            .foregroundColor(Color.white.opacity(0.84))
+                    }
+                    .padding(.top, 2)
+                } else {
+                    TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { tl in
+                        let t = tl.date.timeIntervalSince(startDate)
+                        let step = Int(t / 0.3) % 3
+                        HStack(spacing: 6) {
+                            ForEach(0..<3, id: \.self) { i in
+                                let up = (i == step)
+                                Circle()
+                                    .fill(Color.white.opacity(up ? 0.92 : 0.35))
+                                    .frame(width: 6, height: 6)
+                                    .offset(y: up ? -4 : 0)
+                            }
+                            Text("Estimasi selesai belum ditentukan")
+                                .font(GMFontLoader.shared.font(12, weight: .medium))
+                                .foregroundColor(Color.white.opacity(0.75))
+                        }
+                    }
+                }
+            }
+            .padding(24)
+            .padding(.bottom, 6)
+        }
+        .background(
+            LinearGradient(
+                colors: [Color(hex: 0x0B1F55), Color(hex: 0x1637A8), Color(hex: 0x4236C9)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 32, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color(hex: 0xF6D06F).opacity(0.85), Color.white.opacity(0.10), Color(hex: 0xF6D06F).opacity(0.55)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.2
+                )
+        )
+        .shadow(color: Color(hex: 0x1E40AF).opacity(0.42), radius: 22, x: 0, y: 12)
+        .task(id: "\(untilTs ?? -1)_\(nowTs)_\(countdown)") {
+            baseUptime = ProcessInfo.processInfo.systemUptime
+            doneFired = false
+            startDate = Date()
+            guard let u = untilTs, u > 0 else {
+                rem = nil
+                return
+            }
+            let baseNow = nowTs > 0 ? nowTs : Int64(Date().timeIntervalSince1970)
             while !Task.isCancelled {
+                let elapsed = Int64(ProcessInfo.processInfo.systemUptime - baseUptime)
+                let cur = max(0, u - (baseNow + elapsed))
+                rem = cur
+                if cur == 0 {
+                    if !doneFired {
+                        doneFired = true
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        if !Task.isCancelled {
+                            onDone?()
+                        }
+                    }
+                    break
+                }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                tick += 1
+            }
+        }
+    }
+}
+
+struct MaintPanelJsonView: View {
+    let j: JObj
+    var onDone: (() -> Void)? = nil
+
+    var body: some View {
+        let uRaw = j.optInt64("until_ts")
+        let u: Int64? = (j.isNull("until_ts") || uRaw <= 0) ? nil : uRaw
+        MaintPanelView(
+            title: j.optString("title", "Sedang Maintenance"),
+            message: j.optString("message"),
+            untilTs: u,
+            nowTs: j.optInt64("now_ts", Int64(Date().timeIntervalSince1970)),
+            countdown: j.optBool("countdown", true),
+            tag: j.optString("tag", "SEDANG MAINTENANCE"),
+            onDone: onDone
+        )
+    }
+}
+
+struct MaintenanceScreen: View {
+    let state: ServerState
+    let onRetry: () -> Void
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x060D21), Color(hex: 0x0C1838)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    Spacer(minLength: 32)
+                    MaintPanelView(
+                        title: state.title.isEmpty ? "Aplikasi Sedang Maintenance" : state.title,
+                        message: state.message,
+                        untilTs: state.untilTs,
+                        nowTs: state.nowTs,
+                        countdown: state.countdown,
+                        tag: "APLIKASI MAINTENANCE",
+                        onDone: onRetry
+                    )
+                    .gmRise(0)
+
+                    GButton(text: "Cek Lagi", action: onRetry)
+                        .gmRise(1)
+
+                    Text("Aplikasi akan terbuka otomatis begitu maintenance selesai.")
+                        .font(GMFontLoader.shared.font(12))
+                        .foregroundColor(Color.white.opacity(0.60))
+                        .multilineTextAlignment(.center)
+                        .gmRise(2)
+                }
+                .padding(24)
             }
         }
     }
@@ -3551,6 +4363,7 @@ struct GoogleAuthButton: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
     let label: String
+    var ref: String = ""
 
     var body: some View {
         let dark = scheme == .dark
@@ -3564,7 +4377,7 @@ struct GoogleAuthButton: View {
                         .padding(.horizontal, 6)
                     Rectangle().fill(GM.line(dark)).frame(height: 1)
                 }
-                Button(action: { vm.loginWithGoogle() }) {
+                Button(action: { vm.loginWithGoogle(ref: ref) }) {
                     HStack(spacing: 10) {
                         ZStack {
                             Circle().fill(GM.card(dark))
@@ -3713,11 +4526,16 @@ struct RegisterScreen: View {
                 label: "Kode referral (opsional)",
                 icon: "gift.fill"
             )
+            if let pr = vm.pendingRef, !pr.isEmpty, pr == ref {
+                Text("Kode dari link undangan sudah terisi otomatis.")
+                    .font(GMFontLoader.shared.font(12))
+                    .foregroundColor(GM.brand(dark))
+            }
             AuthMessagesView(vm: vm)
             GButton(text: vm.loginBusy ? "Memproses..." : "Daftar", enabled: !vm.loginBusy && ok) {
                 vm.register(name: name, email: email, password: pass, ref: ref)
             }
-            GoogleAuthButton(vm: vm, label: "Daftar dengan Google")
+            GoogleAuthButton(vm: vm, label: "Daftar dengan Google", ref: ref)
             Button("Sudah punya akun? Masuk") {
                 vm.setAuthMode(.login)
             }
@@ -3725,6 +4543,16 @@ struct RegisterScreen: View {
             .foregroundColor(GM.brand(dark))
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
+        }
+        .onAppear {
+            if ref.isEmpty, let pr = vm.pendingRef, !pr.isEmpty {
+                ref = pr
+            }
+        }
+        .onChange(of: vm.pendingRef) { newVal in
+            if let pr = newVal, !pr.isEmpty, ref != pr {
+                ref = pr
+            }
         }
     }
 }
@@ -3857,6 +4685,339 @@ struct ForgotResetScreen: View {
 
 // MARK: - Main Frame & Tabs
 
+private struct RobotHeroView: View {
+    @State private var startDate = Date()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+            let elapsed = tl.date.timeIntervalSince(startDate)
+            let floatNorm = 0.5 - 0.5 * cos(elapsed * Double.pi / 1.5)
+            let floatY = -5.5 + 11.0 * floatNorm
+            let waveRad = (Double.pi / 180.0) * (-24.0 + 38.0 * (0.5 - 0.5 * cos(elapsed * Double.pi / 0.52)))
+            let orbAngle = (elapsed.truncatingRemainder(dividingBy: 8.0) / 8.0) * Double.pi * 2.0
+            let blinkRaw = (elapsed.truncatingRemainder(dividingBy: 4.5)) / 4.5
+            let blink = (blinkRaw > 0.94 && blinkRaw < 0.98)
+            let dotAlpha = 0.45 + 0.55 * (0.5 - 0.5 * cos(elapsed * Double.pi / 0.85))
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let cx = w * 0.5
+
+                let bgR = w * 0.45
+                let bgC = CGPoint(x: cx, y: h * 0.52)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bgC.x - bgR, y: bgC.y - bgR, width: bgR * 2, height: bgR * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color(hex: 0x3B8BFF).opacity(0.28), Color(hex: 0x9B5CF6).opacity(0.14), .clear]),
+                        center: bgC,
+                        startRadius: 0,
+                        endRadius: bgR
+                    )
+                )
+
+                let orbitColors: [Color] = [Color(hex: 0xF6D06F), Color(hex: 0x60A5FA), Color(hex: 0xC084FC), Color(hex: 0x34D399)]
+                for i in 0..<4 {
+                    let a = orbAngle + Double(i) * (Double.pi * 0.5)
+                    let px = cx + cos(a) * w * 0.36
+                    let py = h * 0.5 + sin(a) * h * 0.34
+                    let r = 3.5 + 1.5 * sin(a * 2.0)
+                    ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)), with: .color(orbitColors[i].opacity(0.85)))
+                }
+
+                ctx.translateBy(x: 0, y: floatY)
+
+                let antBase = CGPoint(x: cx, y: h * 0.14)
+                let antTip = CGPoint(x: cx, y: h * 0.06)
+                var antPath = Path()
+                antPath.move(to: antBase)
+                antPath.addLine(to: antTip)
+                ctx.stroke(antPath, with: .color(Color(hex: 0x94A3B8)), lineWidth: 3.5)
+                ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 10, y: antTip.y - 10, width: 20, height: 20)), with: .color(Color(hex: 0x60A5FA).opacity(dotAlpha * 0.45)))
+                ctx.fill(Path(ellipseIn: CGRect(x: antTip.x - 5.5, y: antTip.y - 5.5, width: 11, height: 11)), with: .color(Color(hex: 0x38BDF8)))
+
+                let hw = w * 0.48
+                let hh = h * 0.34
+                let hx = cx - hw / 2
+                let hy = h * 0.14
+                let headRect = CGRect(x: hx, y: hy, width: hw, height: hh)
+                let headPath = Path(roundedRect: headRect, cornerRadius: 22)
+
+                let earW = w * 0.055
+                let earH = hh * 0.44
+                let earY = hy + hh * 0.28
+                ctx.fill(Path(roundedRect: CGRect(x: hx - earW * 0.6, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
+                ctx.fill(Path(roundedRect: CGRect(x: hx + hw - earW * 0.4, y: earY, width: earW, height: earH), cornerRadius: 5), with: .color(Color(hex: 0x3B8BFF)))
+
+                ctx.fill(
+                    headPath,
+                    with: .linearGradient(
+                        Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
+                        startPoint: CGPoint(x: cx, y: hy),
+                        endPoint: CGPoint(x: cx, y: hy + hh)
+                    )
+                )
+                ctx.stroke(headPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
+
+                let fw = hw * 0.78
+                let fh = hh * 0.62
+                let fx = cx - fw / 2
+                let fy = hy + hh * 0.19
+                let facePath = Path(roundedRect: CGRect(x: fx, y: fy, width: fw, height: fh), cornerRadius: 14)
+                ctx.fill(
+                    facePath,
+                    with: .linearGradient(
+                        Gradient(colors: [Color(hex: 0x0E1B3E), Color(hex: 0x1D2F6A)]),
+                        startPoint: CGPoint(x: cx, y: fy),
+                        endPoint: CGPoint(x: cx, y: fy + fh)
+                    )
+                )
+
+                let eyeY = fy + fh * 0.42
+                let eyeDx = fw * 0.22
+                let eyeH: CGFloat = blink ? 2.5 : fh * 0.24
+                let eyeW = fh * 0.18
+                for sx in [-1.0, 1.0] {
+                    let ex = cx + sx * eyeDx
+                    ctx.fill(
+                        Path(roundedRect: CGRect(x: ex - eyeW / 2, y: eyeY - eyeH / 2, width: eyeW, height: eyeH), cornerRadius: eyeW / 2),
+                        with: .color(Color(hex: 0x38BDF8))
+                    )
+                }
+
+                let smileY = fy + fh * 0.68
+                var smilePath = Path()
+                smilePath.addArc(center: CGPoint(x: cx, y: smileY), radius: fw * 0.15, startAngle: .degrees(18), endAngle: .degrees(162), clockwise: false)
+                ctx.stroke(smilePath, with: .color(Color(hex: 0x38BDF8)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+                let neckW = hw * 0.34
+                let neckH = h * 0.045
+                ctx.fill(Path(roundedRect: CGRect(x: cx - neckW / 2, y: hy + hh - 2, width: neckW, height: neckH + 4), cornerRadius: 4), with: .color(Color(hex: 0x94A3B8)))
+
+                let bw = hw * 0.78
+                let bh = h * 0.30
+                let bx = cx - bw / 2
+                let by = hy + hh + neckH - 1
+                let bodyRect = CGRect(x: bx, y: by, width: bw, height: bh)
+                let bodyPath = Path(roundedRect: bodyRect, cornerRadius: 18)
+
+                for (side, ang) in [(-1.0, -waveRad * 0.45), (1.0, waveRad)] {
+                    ctx.drawLayer { layer in
+                        let ax = side < 0 ? (bx + 2) : (bx + bw - 2)
+                        let ay = by + bh * 0.25
+                        let armLen = bh * 0.68
+                        let handX = ax + side * cos(ang) * armLen * 0.55
+                        let handY = ay + sin(ang - Double.pi * 0.35) * armLen * 0.65
+                        var armPath = Path()
+                        armPath.move(to: CGPoint(x: ax, y: ay))
+                        armPath.addLine(to: CGPoint(x: handX, y: handY))
+                        layer.stroke(armPath, with: .color(Color(hex: 0xCBD9F2)), style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
+                        layer.fill(Path(ellipseIn: CGRect(x: handX - 7, y: handY - 7, width: 14, height: 14)), with: .color(Color(hex: 0x3B8BFF)))
+                    }
+                }
+
+                ctx.fill(
+                    bodyPath,
+                    with: .linearGradient(
+                        Gradient(colors: [.white, Color(hex: 0xE2ECFF)]),
+                        startPoint: CGPoint(x: cx, y: by),
+                        endPoint: CGPoint(x: cx, y: by + bh)
+                    )
+                )
+                ctx.stroke(bodyPath, with: .color(Color(hex: 0xCBD9F2)), lineWidth: 1.5)
+
+                ctx.draw(
+                    Text("Glitch Mail")
+                        .font(.system(size: 10.5, weight: .heavy))
+                        .foregroundColor(Color(hex: 0x1E3A8A)),
+                    at: CGPoint(x: cx, y: by + bh * 0.24)
+                )
+
+                let envW = bw * 0.44
+                let envH = bh * 0.42
+                let ex = cx - envW / 2
+                let ey = by + bh * 0.42
+                let envPath = Path(roundedRect: CGRect(x: ex, y: ey, width: envW, height: envH), cornerRadius: 7)
+                ctx.fill(
+                    envPath,
+                    with: .linearGradient(
+                        Gradient(colors: [Color(hex: 0x2563EB), Color(hex: 0x7C3AED)]),
+                        startPoint: CGPoint(x: ex, y: ey),
+                        endPoint: CGPoint(x: ex + envW, y: ey + envH)
+                    )
+                )
+                var flap = Path()
+                flap.move(to: CGPoint(x: ex + 3, y: ey + 3))
+                flap.addLine(to: CGPoint(x: cx, y: ey + envH * 0.56))
+                flap.addLine(to: CGPoint(x: ex + envW - 3, y: ey + 3))
+                ctx.stroke(flap, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+
+                let footW = bw * 0.26
+                let footH = h * 0.06
+                let fy = by + bh - 2
+                for sx in [-1.0, 1.0] {
+                    let fxPos = cx + sx * bw * 0.22 - footW / 2
+                    ctx.fill(Path(roundedRect: CGRect(x: fxPos, y: fy, width: footW, height: footH), cornerRadius: 8), with: .color(Color(hex: 0x3B8BFF)))
+                }
+            }
+        }
+        .frame(width: 196, height: 186)
+        .onAppear { startDate = Date() }
+    }
+}
+
+private struct WelcomeStepRowView: View {
+    @Environment(\.colorScheme) private var scheme
+    let n: String
+    let text: String
+
+    var body: some View {
+        let dark = scheme == .dark
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().fill(GM.tileViolet(dark).bg)
+                Text(n)
+                    .font(GMFontLoader.shared.font(12, weight: .heavy))
+                    .foregroundColor(GM.violet(dark))
+            }
+            .frame(width: 24, height: 24)
+            Text(text)
+                .font(GMFontLoader.shared.font(13, weight: .semibold))
+                .foregroundColor(GM.ink(dark))
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(GM.soft(dark))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(GM.softLine(dark), lineWidth: 1)
+        )
+    }
+}
+
+struct WelcomeDialogView: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var vm: AppViewModel
+    @State private var appeared = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        let w = vm.home?.optObj("welcome")
+        let pct = w?.optInt("percent", 50) ?? 50
+        let msg = (w?.optString("message") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        ZStack {
+            Color.black.opacity(appeared ? 0.56 : 0.0)
+                .ignoresSafeArea()
+                .onTapGesture { vm.dismissWelcome() }
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topTrailing) {
+                        RobotHeroView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+
+                        Button(action: {
+                            GMHaptic.light()
+                            vm.dismissWelcome()
+                        }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(GM.mute(dark))
+                                .frame(width: 32, height: 32)
+                                .background(GM.bg(dark).opacity(0.85))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
+                    }
+
+                    Text("PROGRAM REFERRAL")
+                        .font(.system(size: 10.5, weight: .heavy))
+                        .tracking(1.6)
+                        .foregroundColor(GM.violet(dark))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(GM.vioSoft(dark))
+                        .clipShape(Capsule())
+                        .padding(.top, 6)
+
+                    Text("Ajak Teman, Dapat Bonus ✨")
+                        .font(GMFontLoader.shared.font(20, weight: .heavy))
+                        .foregroundColor(GM.ink(dark))
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 10)
+
+                    Group {
+                        if !msg.isEmpty {
+                            Text(msg)
+                                .font(GMFontLoader.shared.font(13.5))
+                                .foregroundColor(GM.ink2(dark))
+                        } else {
+                            (
+                                Text("Bagikan kode referral kamu. Setiap teman yang mendaftar dan menyetor akun pertamanya, kamu dapat bonus ")
+                                    .foregroundColor(GM.ink2(dark))
+                                + Text("\(pct)% dari hasil setoran pertamanya")
+                                    .fontWeight(.bold)
+                                    .foregroundColor(GM.violet(dark))
+                                + Text(" langsung ke saldo.")
+                                    .foregroundColor(GM.ink2(dark))
+                            )
+                            .font(GMFontLoader.shared.font(13.5))
+                        }
+                    }
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+
+                    VStack(spacing: 8) {
+                        WelcomeStepRowView(n: "1", text: "Bagikan link atau kode referral kamu")
+                        WelcomeStepRowView(n: "2", text: "Teman daftar & setor Gmail hingga di-ACC")
+                        WelcomeStepRowView(n: "3", text: "Bonus \(pct)% langsung masuk saldo!")
+                    }
+                    .padding(.top, 14)
+
+                    GButton(text: "Ajak Teman Sekarang", color: GM.violet(dark)) {
+                        vm.dismissWelcome()
+                        vm.open(.referral)
+                    }
+                    .padding(.top, 16)
+
+                    Button("Nanti saja") {
+                        GMHaptic.selection()
+                        vm.dismissWelcome()
+                    }
+                    .font(GMFontLoader.shared.font(13.5, weight: .semibold))
+                    .foregroundColor(GM.mute(dark))
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                }
+                .padding(20)
+            }
+            .frame(maxWidth: 380)
+            .frame(maxHeight: 620)
+            .background(GM.card(dark))
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(GM.line(dark), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.32), radius: 28, x: 0, y: 14)
+            .scaleEffect(appeared ? 1.0 : 0.88)
+            .opacity(appeared ? 1.0 : 0.0)
+            .padding(.horizontal, 20)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
+                appeared = true
+            }
+        }
+    }
+}
+
 struct MainFrame: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
@@ -3907,7 +5068,7 @@ struct MainFrame: View {
                         }
                         .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
                         .padding(.trailing, 16)
-                        .padding(.bottom, hasRoute ? 24 : 88)
+                        .padding(.bottom, hasRoute ? 24 : 96)
                     }
                 }
                 .transition(.scale.combined(with: .opacity))
@@ -3928,24 +5089,16 @@ struct MainFrame: View {
                     .transition(.opacity)
                     .zIndex(3)
             }
+
+            if vm.welcomeVisible {
+                WelcomeDialogView(vm: vm)
+                    .transition(.opacity)
+                    .zIndex(4)
+            }
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.stack.last)
         .animation(.easeOut(duration: 0.2), value: vm.dialog != nil)
-        .alert("Ajak Teman, Dapat Bonus ✨", isPresented: Binding(
-            get: { vm.welcomeVisible },
-            set: { if !$0 { vm.dismissWelcome() } }
-        )) {
-            Button("Lihat Referral") {
-                vm.dismissWelcome()
-                vm.open(.referral)
-            }
-            Button("Nanti", role: .cancel) {
-                vm.dismissWelcome()
-            }
-        } message: {
-            let pct = vm.home?.optObj("welcome")?.optInt("percent", 50) ?? 50
-            Text("Bagikan kode referral kamu. Setiap teman yang mendaftar dan setoran pertamanya disetujui, kamu dapat bonus \(pct)% dari setoran pertamanya langsung ke saldo.")
-        }
+        .animation(.easeOut(duration: 0.22), value: vm.welcomeVisible)
     }
 }
 
@@ -4033,36 +5186,56 @@ struct TabsFrame: View {
 struct TopBar: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
+    @State private var ringStart = Date()
 
     var body: some View {
         let dark = scheme == .dark
         let name = vm.home?.optObj("user")?.optString("name") ?? ""
         let avatar = vm.home?.optObj("user")?.str("avatar_url")
-        HStack(spacing: 10) {
+        HStack(spacing: 11) {
             ZStack {
-                RoundedRectangle(cornerRadius: 13, style: .continuous).fill(GM.grad)
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(Color.white.opacity(0.25), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GM.grad)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.65), Color.white.opacity(0.05)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
                 Image(systemName: "envelope.fill")
-                    .font(.system(size: 16))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
             }
-            .frame(width: 38, height: 38)
-            .shadow(color: GM.heroGlow(dark), radius: 8, x: 0, y: 4)
+            .frame(width: 42, height: 42)
+            .shadow(color: GM.brand(dark).opacity(0.45), radius: 8, x: 0, y: 4)
 
-            Text("Glitch Mail")
-                .font(GMFontLoader.shared.font(18, weight: .heavy))
-                .foregroundColor(GM.ink(dark))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Glitch Mail")
+                    .font(GMFontLoader.shared.font(18, weight: .heavy))
+                    .foregroundColor(GM.ink(dark))
+                    .lineLimit(1)
+                Text(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Selamat datang" : "Halo, \(name)")
+                    .font(GMFontLoader.shared.font(11.5, weight: .semibold))
+                    .foregroundColor(Lux.goldDeep(dark))
+                    .lineLimit(1)
+            }
 
             Spacer()
 
             if vm.isStaff {
                 Button(action: { vm.open(.staff) }) {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 20))
-                            .foregroundColor(GM.brand(dark))
-                            .frame(width: 36, height: 36)
+                        ZStack {
+                            Circle().fill(GM.card(dark))
+                            Circle().stroke(GM.line(dark), lineWidth: 1)
+                            Image(systemName: "shield.lefthalf.filled")
+                                .font(.system(size: 18))
+                                .foregroundColor(GM.brand(dark))
+                        }
+                        .frame(width: 40, height: 40)
+
                         if vm.staffBadge > 0 {
                             Text("\(min(99, vm.staffBadge))")
                                 .font(.system(size: 10, weight: .bold))
@@ -4072,7 +5245,7 @@ struct TopBar: View {
                                 .padding(.vertical, 1)
                                 .background(GM.rose(dark))
                                 .clipShape(Capsule())
-                                .offset(x: 4, y: -2)
+                                .offset(x: 4, y: -3)
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
@@ -4086,9 +5259,25 @@ struct TopBar: View {
             }
 
             Button(action: { vm.selectTab(4) }) {
-                AvatarView(name: name, url: avatar, token: vm.authToken(), size: 38)
+                ZStack {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                        let elapsed = tl.date.timeIntervalSince(ringStart)
+                        let deg = (elapsed.truncatingRemainder(dividingBy: 6.0) / 6.0) * 360.0
+                        Circle()
+                            .fill(
+                                AngularGradient(
+                                    colors: [Color(hex: 0xF6D06F), Color(hex: 0x9B5CF6), Color(hex: 0x3B8BFF), Color(hex: 0xF6D06F)],
+                                    center: .center
+                                )
+                            )
+                            .rotationEffect(.degrees(deg))
+                    }
+                    .frame(width: 46, height: 46)
+                    AvatarView(name: name, url: avatar, token: vm.authToken(), size: 38)
+                }
             }
             .buttonStyle(GMPressableStyle(scale: 0.92, haptic: true))
+            .onAppear { ringStart = Date() }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -4106,11 +5295,16 @@ private struct TopBellButton: View {
         let dark = scheme == .dark
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: "bell.fill")
-                    .font(.system(size: 20))
-                    .foregroundColor(unread > 0 ? GM.brand(dark) : GM.ink2(dark))
-                    .rotationEffect(.degrees(angle), anchor: .top)
-                    .frame(width: 36, height: 36)
+                ZStack {
+                    Circle().fill(GM.card(dark))
+                    Circle().stroke(GM.line(dark), lineWidth: 1)
+                    Image(systemName: "bell.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(unread > 0 ? GM.brand(dark) : GM.ink2(dark))
+                        .rotationEffect(.degrees(angle), anchor: .top)
+                }
+                .frame(width: 40, height: 40)
+
                 if unread > 0 {
                     Text("\(min(99, unread))")
                         .font(.system(size: 10, weight: .bold))
@@ -4120,7 +5314,7 @@ private struct TopBellButton: View {
                         .padding(.vertical, 1)
                         .background(GM.rose(dark))
                         .clipShape(Capsule())
-                        .offset(x: 4, y: -2)
+                        .offset(x: 4, y: -3)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
@@ -4147,41 +5341,75 @@ struct BottomBar: View {
     @Environment(\.colorScheme) private var scheme
     let tab: Int
     let onSelect: (Int) -> Void
-    @Namespace private var navNS
 
     var body: some View {
         let dark = scheme == .dark
         ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(GM.line(dark).opacity(0.65))
-                    .frame(height: 1)
-
-                HStack(spacing: 0) {
-                    NavItemView(icon: "house.fill", label: "Beranda", selected: tab == 0, ns: navNS) { onSelect(0) }
-                    NavItemView(icon: "clock.arrow.circlepath", label: "Riwayat", selected: tab == 1, ns: navNS) { onSelect(1) }
-                    VStack {
-                        Spacer()
-                        Text("Stor")
-                            .font(GMFontLoader.shared.font(11, weight: tab == 2 ? .bold : .medium))
-                            .foregroundColor(tab == 2 ? GM.brand(dark) : GM.mute(dark))
-                            .padding(.bottom, 8)
+            GeometryReader { geo in
+                let slot = geo.size.width / 5.0
+                let pillX = slot * CGFloat(tab) + (slot - 54.0) / 2.0
+                ZStack(alignment: .topLeading) {
+                    if tab != 2 {
+                        Capsule()
+                            .fill(GM.grad)
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.55), Color.white.opacity(0.05)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        ),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .frame(width: 54, height: 30)
+                            .shadow(color: GM.brand(dark).opacity(0.5), radius: 8, x: 0, y: 3)
+                            .offset(x: pillX, y: 10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onSelect(2) }
-                    NavItemView(icon: "wallet.pass.fill", label: "Dompet", selected: tab == 3, ns: navNS) { onSelect(3) }
-                    NavItemView(icon: "person.fill", label: "Saya", selected: tab == 4, ns: navNS) { onSelect(4) }
+
+                    HStack(spacing: 0) {
+                        NavItemView(icon: "house.fill", label: "Beranda", selected: tab == 0) { onSelect(0) }
+                        NavItemView(icon: "clock.arrow.circlepath", label: "Riwayat", selected: tab == 1) { onSelect(1) }
+                        VStack {
+                            Spacer()
+                            Text("Stor")
+                                .font(GMFontLoader.shared.font(11, weight: tab == 2 ? .heavy : .medium))
+                                .foregroundColor(tab == 2 ? GM.brand(dark) : GM.mute(dark))
+                                .padding(.bottom, 9)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture { onSelect(2) }
+                        NavItemView(icon: "wallet.pass.fill", label: "Dompet", selected: tab == 3) { onSelect(3) }
+                        NavItemView(icon: "person.fill", label: "Saya", selected: tab == 4) { onSelect(4) }
+                    }
+                    .frame(height: 68)
                 }
-                .frame(height: 66)
+                .animation(.spring(response: 0.36, dampingFraction: 0.62), value: tab)
             }
-            .background(.ultraThinMaterial)
-            .background(GM.card(dark).opacity(dark ? 0.78 : 0.86))
-            .shadow(color: Color.black.opacity(dark ? 0.36 : 0.08), radius: 14, y: -3)
+            .frame(height: 68)
+            .background(GM.card(dark))
+            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [GM.brand(dark).opacity(0.35), GM.line(dark), Lux.gold(dark).opacity(0.60)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: GM.brand(dark).opacity(dark ? 0.36 : 0.22), radius: 16, x: 0, y: 6)
 
             StorFloatingButton(selected: tab == 2) { onSelect(2) }
-                .offset(y: -22)
+                .offset(y: -24)
         }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 }
 
@@ -4223,41 +5451,28 @@ private struct NavItemView: View {
     let icon: String
     let label: String
     let selected: Bool
-    let ns: Namespace.ID
     let action: () -> Void
 
     var body: some View {
         let dark = scheme == .dark
-        let color = selected ? GM.brand(dark) : GM.mute(dark)
         Button(action: action) {
             VStack(spacing: 3) {
+                Spacer().frame(height: 10)
                 ZStack {
-                    if selected {
-                        Capsule()
-                            .fill(GM.brand(dark))
-                            .frame(width: 22, height: 3)
-                            .matchedGeometryEffect(id: "nav_pill", in: ns)
-                    } else {
-                        Color.clear.frame(width: 22, height: 3)
-                    }
-                }
-                ZStack {
-                    Capsule()
-                        .fill(GM.brand(dark).opacity(selected ? 0.13 : 0.0))
-                        .frame(width: selected ? 50 : 0, height: 30)
                     Image(systemName: icon)
-                        .font(.system(size: 19))
-                        .foregroundColor(color)
-                        .scaleEffect(selected ? 1.18 : 1.0)
-                        .offset(y: selected ? -1 : 0)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(selected ? .white : GM.mute(dark))
+                        .scaleEffect(selected ? 1.14 : 1.0)
                 }
                 .frame(height: 30)
                 Text(label)
-                    .font(GMFontLoader.shared.font(11, weight: selected ? .bold : .medium))
-                    .foregroundColor(color)
+                    .font(GMFontLoader.shared.font(11, weight: selected ? .heavy : .medium))
+                    .foregroundColor(selected ? GM.brand(dark) : GM.mute(dark))
                     .lineLimit(1)
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
             .animation(.spring(response: 0.34, dampingFraction: 0.56), value: selected)
         }
         .buttonStyle(GMPressableStyle(scale: 0.90, haptic: false))
@@ -4276,9 +5491,9 @@ private struct StorFloatingButton: View {
         ZStack {
             Circle()
                 .fill(GM.brand(dark))
-                .frame(width: 56, height: 56)
-                .scaleEffect(pulse && !selected ? 1.42 : 1.0)
-                .opacity(pulse && !selected ? 0.0 : (selected ? 0.0 : 0.38))
+                .frame(width: 58, height: 58)
+                .scaleEffect(pulse && !selected ? 1.40 : 1.0)
+                .opacity(pulse && !selected ? 0.0 : (selected ? 0.0 : 0.35))
                 .onAppear {
                     withAnimation(.easeOut(duration: 1.5).repeatForever(autoreverses: false)) {
                         pulse = true
@@ -4287,13 +5502,10 @@ private struct StorFloatingButton: View {
 
             Button(action: action) {
                 ZStack {
-                    Circle().fill(GM.card(dark))
+                    Circle().fill(Lux.goldDiag)
                     Circle()
                         .fill(GM.grad)
-                        .padding(3)
-                    Circle()
-                        .stroke(Color.white.opacity(0.28), lineWidth: 1)
-                        .padding(3)
+                        .padding(2.5)
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 21, weight: .bold))
                         .foregroundColor(.white)
@@ -4302,16 +5514,16 @@ private struct StorFloatingButton: View {
                 }
                 .frame(width: 58, height: 58)
                 .scaleEffect(selected ? 1.06 : 1.0)
-                .shadow(color: GM.brand(dark).opacity(selected ? 0.48 : 0.34), radius: selected ? 14 : 9, y: 5)
+                .shadow(color: GM.brand(dark).opacity(selected ? 0.55 : 0.38), radius: 14, y: 5)
             }
             .buttonStyle(GMPressableStyle(scale: 0.90, haptic: true))
             .animation(.spring(response: 0.3, dampingFraction: 0.55), value: selected)
             .task {
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 2_800_000_000)
+                    try? await Task.sleep(nanoseconds: 2_600_000_000)
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { flyOffset = 6 }
                     try? await Task.sleep(nanoseconds: 220_000_000)
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.65)) { flyOffset = -2 }
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.65)) { flyOffset = -2.4 }
                     try? await Task.sleep(nanoseconds: 200_000_000)
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { flyOffset = 0 }
                 }
@@ -4379,9 +5591,18 @@ struct HomeScreen: View {
                         GCard {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text("Level \(lv.optString("name"))")
-                                        .font(GMFontLoader.shared.font(16, weight: .heavy))
-                                        .foregroundColor(GM.brand(dark))
+                                    HStack(spacing: 8) {
+                                        ZStack {
+                                            Circle().fill(Lux.goldDiag)
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundColor(.white)
+                                        }
+                                        .frame(width: 26, height: 26)
+                                        Text("Level \(lv.optString("name"))")
+                                            .font(GMFontLoader.shared.font(16, weight: .heavy))
+                                            .foregroundColor(Lux.goldDeep(dark))
+                                    }
                                     Spacer()
                                     if lv.optInt("pct") > 0 {
                                         Text("+\(lv.optInt("pct"))%")
@@ -4397,7 +5618,7 @@ struct HomeScreen: View {
                                     .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.mute(dark))
                                 if nextAt > 0, !lv.isNull("next_name") {
-                                    AnimBar(progress: Double(count) / Double(nextAt))
+                                    AnimBar(progress: Double(count) / Double(nextAt), colors: Lux.goldBrushColors)
                                         .padding(.top, 4)
                                     Text("\(max(0, nextAt - count)) setoran lagi menuju \(lv.optString("next_name"))")
                                         .font(GMFontLoader.shared.font(12))
@@ -4465,7 +5686,9 @@ struct HomeScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .padding(.bottom, 12)
         }
+        .gmLuxAmbient(dark: dark)
     }
 }
 
@@ -4544,17 +5767,25 @@ private struct HomeBannersView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .background(GM.grad)
+                        .gmAuroraSheen()
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0xF6D06F).opacity(0.80), Color.white.opacity(0.10), Color(hex: 0xF6D06F).opacity(0.50)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 1.2
+                                )
                         )
                         .tag(idx)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .frame(height: 148)
-                .shadow(color: GM.heroGlow(dark), radius: 14, x: 0, y: 7)
+                .shadow(color: GM.brand(dark).opacity(0.35), radius: 14, x: 0, y: 7)
 
                 if items.count > 1 {
                     HStack(spacing: 6) {
@@ -4586,6 +5817,7 @@ private struct HomeBalanceCard: View {
     let h: JObj
     @Binding var hideBalance: Bool
     @State private var refreshRotation: Double = 0
+    @State private var startDate = Date()
 
     var body: some View {
         let dark = scheme == .dark
@@ -4593,80 +5825,115 @@ private struct HomeBalanceCard: View {
         let balance = h.optInt64("balance")
         ZStack {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(GM.grad)
+                .fill(
+                    LinearGradient(
+                        colors: Lux.nightColors,
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .gmAuroraSheen(Color(hex: 0x7FB2FF).opacity(0.22), Color(hex: 0xB794F6).opacity(0.30))
                 .overlay(
-                    ZStack {
-                        Circle()
-                            .fill(Color.white.opacity(0.11))
-                            .frame(width: 240, height: 240)
-                            .offset(x: 130, y: -90)
-                        Circle()
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: 170, height: 170)
-                            .offset(x: -130, y: 90)
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                        let elapsed = tl.date.timeIntervalSince(startDate)
+                        let sPhase = elapsed.truncatingRemainder(dividingBy: 5.2) / 5.2
+                        Canvas { ctx, size in
+                            let w = size.width
+                            let hgt = size.height
+                            let ringCenter = CGPoint(x: w * 0.92, y: hgt * 0.16)
+                            for i in 1...4 {
+                                let rad = CGFloat(i) * 44.0
+                                ctx.stroke(
+                                    Path(ellipseIn: CGRect(x: ringCenter.x - rad, y: ringCenter.y - rad, width: rad * 2, height: rad * 2)),
+                                    with: .color(Color.white.opacity(0.07)),
+                                    lineWidth: 1.1
+                                )
+                            }
+                            if sPhase < 0.36 {
+                                let t = sPhase / 0.36
+                                let bandX = (t * 2.2 - 0.5) * w
+                                var band = Path()
+                                band.move(to: CGPoint(x: bandX - 40, y: 0))
+                                band.addLine(to: CGPoint(x: bandX + 40, y: 0))
+                                band.addLine(to: CGPoint(x: bandX - 20, y: hgt))
+                                band.addLine(to: CGPoint(x: bandX - 100, y: hgt))
+                                band.closeSubpath()
+                                ctx.fill(band, with: .color(Color(hex: 0xF6D06F).opacity(0.16)))
+                            }
+                        }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .allowsHitTesting(false)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .stroke(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                                colors: [Color(hex: 0xF6D06F).opacity(0.85), Color.white.opacity(0.08), Color(hex: 0xF6D06F).opacity(0.55)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 1
+                            lineWidth: 1.2
                         )
                 )
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Halo, \(name.isEmpty ? "..." : name)")
-                        .font(GMFontLoader.shared.font(16, weight: .bold))
-                        .foregroundColor(.white)
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Lux.goldDiag)
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: 13))
+                            p.addLine(to: CGPoint(x: 34, y: 13))
+                            p.move(to: CGPoint(x: 12, y: 0))
+                            p.addLine(to: CGPoint(x: 12, y: 26))
+                            p.move(to: CGPoint(x: 22, y: 0))
+                            p.addLine(to: CGPoint(x: 22, y: 26))
+                        }
+                        .stroke(Color(hex: 0x8A5A00).opacity(0.45), lineWidth: 1)
+                    }
+                    .frame(width: 34, height: 26)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    Text("GLITCH MAIL")
+                        .font(.system(size: 11, weight: .heavy))
+                        .tracking(2.0)
+                        .foregroundColor(Color(hex: 0xF6D06F))
+
                     Spacer()
-                    Button(action: {
-                        GMHaptic.light()
+
+                    GlassIconButton(icon: "arrow.clockwise") {
                         withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) {
                             refreshRotation += 360
                         }
                         vm.refreshHome()
-                    }) {
-                        Image(systemName: "arrow.clockwise")
-                            .foregroundColor(.white)
-                            .rotationEffect(.degrees(refreshRotation))
-                            .padding(7)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
                     }
-                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
-                }
+                    .rotationEffect(.degrees(refreshRotation))
 
-                Text("Saldo tersedia")
-                    .font(GMFontLoader.shared.font(13))
-                    .foregroundColor(.white.opacity(0.85))
-
-                HStack {
-                    AnimatedCurrencyText(target: balance, masked: hideBalance)
-                        .font(GMFontLoader.shared.font(32, weight: .heavy))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer()
-                    Button(action: {
-                        GMHaptic.selection()
+                    GlassIconButton(icon: hideBalance ? "eye.slash.fill" : "eye.fill") {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             hideBalance.toggle()
                         }
-                    }) {
-                        Image(systemName: hideBalance ? "eye.slash.fill" : "eye.fill")
-                            .foregroundColor(.white)
-                            .padding(7)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
                     }
-                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
                 }
+
+                Text("SALDO TERSEDIA")
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(1.6)
+                    .foregroundColor(Color.white.opacity(0.70))
+                    .padding(.top, 10)
+
+                AnimatedCurrencyText(target: balance, masked: hideBalance)
+                    .font(GMFontLoader.shared.font(34, weight: .heavy))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+
+                Text(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "MEMBER" : name.uppercased())
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(1.6)
+                    .foregroundColor(Color(hex: 0xF6D06F))
+                    .padding(.top, 2)
 
                 HStack(spacing: 8) {
                     HomeQuickAction(icon: "paperplane.fill", label: "Stor Gmail") { vm.selectTab(2) }
@@ -4676,9 +5943,10 @@ private struct HomeBalanceCard: View {
                 }
                 .padding(.top, 10)
             }
-            .padding(18)
+            .padding(20)
         }
-        .shadow(color: GM.heroGlow(dark), radius: 18, x: 0, y: 10)
+        .shadow(color: GM.brand(dark).opacity(0.45), radius: 20, x: 0, y: 10)
+        .onAppear { startDate = Date() }
     }
 }
 
@@ -4689,19 +5957,35 @@ private struct HomeQuickAction: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 17, style: .continuous)
-                        .fill(Color.white.opacity(0.2))
-                    RoundedRectangle(cornerRadius: 17, style: .continuous)
-                        .stroke(Color.white.opacity(0.24), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.white.opacity(0.10)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.58), Color.white.opacity(0.10)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
                     Image(systemName: icon)
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(.white)
                 }
-                .frame(width: 50, height: 50)
+                .frame(width: 54, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .gmShineOnce(delay: 0.7, duration: 0.9)
+
                 Text(label)
-                    .font(GMFontLoader.shared.font(11, weight: .semibold))
+                    .font(GMFontLoader.shared.font(11.5, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
             }
@@ -4764,8 +6048,12 @@ struct StorScreen: View {
                             .gmRise(1)
                     }
                     if let mt = mt {
+                        MaintPanelJsonView(j: mt) {
+                            vm.load("stor_info")
+                        }
+                        .gmRise(1)
                         NoticeView(
-                            text: "\(mt.optString("title")). \(mt.optString("message")) Saldo dan penarikan tetap bisa dipakai.",
+                            text: "Saldo dan penarikan tetap bisa dipakai selama maintenance.",
                             tile: GM.tileAmber(dark),
                             icon: "wrench.and.screwdriver.fill"
                         )
@@ -4888,7 +6176,9 @@ struct StorScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .padding(.bottom, 12)
         }
+        .gmLuxAmbient(dark: dark)
     }
 }
 
@@ -4909,8 +6199,10 @@ struct StorBulkScreen: View {
                 .gmRise(0)
 
             if let mt = mt {
-                NoticeView(text: "\(mt.optString("title")). \(mt.optString("message"))", tile: GM.tileAmber(dark), icon: "wrench.and.screwdriver.fill")
-                    .gmRise(1)
+                MaintPanelJsonView(j: mt) {
+                    vm.load("stor_info")
+                }
+                .gmRise(1)
             }
 
             if let report = vm.bulkReport {
@@ -5082,7 +6374,9 @@ struct HistoryScreen: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .padding(.bottom, 12)
             }
+            .gmLuxAmbient(dark: dark)
 
             if let id = appealForId {
                 Color.black.opacity(0.5).ignoresSafeArea()
@@ -5178,15 +6472,22 @@ struct WalletScreen: View {
 
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(GM.grad)
+                            .fill(
+                                LinearGradient(
+                                    colors: Lux.nightColors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .gmAuroraSheen()
                             .overlay(
                                 ZStack {
                                     Circle()
-                                        .fill(Color.white.opacity(0.11))
+                                        .fill(Color.white.opacity(0.08))
                                         .frame(width: 210, height: 210)
                                         .offset(x: 130, y: -70)
                                     Circle()
-                                        .fill(Color.white.opacity(0.08))
+                                        .fill(Color.white.opacity(0.06))
                                         .frame(width: 140, height: 140)
                                         .offset(x: -130, y: 75)
                                 }
@@ -5196,18 +6497,19 @@ struct WalletScreen: View {
                                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                                     .stroke(
                                         LinearGradient(
-                                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                                            colors: [Color(hex: 0xF6D06F).opacity(0.85), Color.white.opacity(0.08), Color(hex: 0xF6D06F).opacity(0.55)],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         ),
-                                        lineWidth: 1
+                                        lineWidth: 1.2
                                     )
                             )
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Saldo utama")
-                                .font(GMFontLoader.shared.font(13))
-                                .foregroundColor(.white.opacity(0.85))
+                            Text("SALDO UTAMA")
+                                .font(.system(size: 11, weight: .heavy))
+                                .tracking(2.0)
+                                .foregroundColor(Color(hex: 0xF6D06F))
                             AnimatedCurrencyText(target: bal)
                                 .font(GMFontLoader.shared.font(34, weight: .heavy))
                                 .foregroundColor(.white)
@@ -5220,7 +6522,7 @@ struct WalletScreen: View {
                         }
                         .padding(20)
                     }
-                    .shadow(color: GM.heroGlow(dark), radius: 18, x: 0, y: 10)
+                    .shadow(color: GM.brand(dark).opacity(0.42), radius: 18, x: 0, y: 10)
                     .gmRise(0)
 
                     if let em = d.str("emergency"), !em.isEmpty {
@@ -5328,7 +6630,9 @@ struct WalletScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .padding(.bottom, 12)
         }
+        .gmLuxAmbient(dark: dark)
         .sheet(isPresented: $showWd) {
             if let d = d {
                 WithdrawSheet(vm: vm, d: d) { showWd = false }
@@ -5555,7 +6859,9 @@ struct ProfileScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            .padding(.bottom, 12)
         }
+        .gmLuxAmbient(dark: dark)
         .confirmationDialog("Tema", isPresented: $showTheme, titleVisibility: .visible) {
             Button("Otomatis (ikut sistem)") { vm.setTheme("auto") }
             Button("Gelap") { vm.setTheme("dark") }
@@ -5586,79 +6892,61 @@ struct ProfileScreen: View {
 
 private enum GMShareCardRenderer {
     static func render(name: String, code: String, link: String) -> UIImage {
-        let size = CGSize(width: 1080, height: 560)
+        let size = CGSize(width: 800, height: 440)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
             let cg = ctx.cgContext
-            let colors = [UIColor(red: 0.16, green: 0.39, blue: 0.92, alpha: 1).cgColor,
-                          UIColor(red: 0.36, green: 0.28, blue: 0.87, alpha: 1).cgColor,
-                          UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1).cgColor] as CFArray
-            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1]) {
+            let colors = [
+                UIColor(red: 0.227, green: 0.388, blue: 0.910, alpha: 1).cgColor,
+                UIColor(red: 0.545, green: 0.361, blue: 0.965, alpha: 1).cgColor
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
                 cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
             }
 
-            cg.setFillColor(UIColor.white.withAlphaComponent(0.08).cgColor)
-            cg.fillEllipse(in: CGRect(x: 780, y: -120, width: 420, height: 420))
-            cg.fillEllipse(in: CGRect(x: -110, y: 310, width: 340, height: 340))
-
-            let cardRect = CGRect(x: 32, y: 32, width: size.width - 64, height: size.height - 64)
-            let borderPath = UIBezierPath(roundedRect: cardRect, cornerRadius: 36)
-            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.24).cgColor)
-            cg.setLineWidth(2)
-            cg.addPath(borderPath.cgPath)
-            cg.strokePath()
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.12).cgColor)
+            cg.fillEllipse(in: CGRect(x: 550, y: -90, width: 300, height: 300))
+            cg.fillEllipse(in: CGRect(x: -40, y: 300, width: 240, height: 240))
 
             let brandAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 28, weight: .heavy),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.92)
-            ]
-            NSString(string: "GLITCH MAIL · INVITATION").draw(at: CGPoint(x: 72, y: 74), withAttributes: brandAttrs)
-
-            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Sahabat Glitch Mail" : name
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 44, weight: .bold),
+                .font: UIFont.systemFont(ofSize: 26, weight: .bold),
                 .foregroundColor: UIColor.white
             ]
-            NSString(string: "Undangan dari \(displayName)").draw(
-                in: CGRect(x: 72, y: 136, width: size.width - 144, height: 64),
-                withAttributes: titleAttrs
-            )
+            NSString(string: "Glitch Mail").draw(at: CGPoint(x: 50, y: 42), withAttributes: brandAttrs)
 
+            let heroAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 52, weight: .bold),
+                .foregroundColor: UIColor.white
+            ]
+            NSString(string: "Setor Gmail,").draw(at: CGPoint(x: 50, y: 110), withAttributes: heroAttrs)
+            NSString(string: "dapat saldo!").draw(at: CGPoint(x: 50, y: 172), withAttributes: heroAttrs)
+
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Sahabat Glitch Mail" : String(name.prefix(28))
             let subAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 24, weight: .medium),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.86)
+                .foregroundColor: UIColor.white.withAlphaComponent(0.95)
             ]
-            NSString(string: "Gabung & stor akun Gmail dengan bayaran instan ke saldo kamu.").draw(
-                in: CGRect(x: 72, y: 204, width: size.width - 144, height: 70),
-                withAttributes: subAttrs
-            )
+            NSString(string: "Diundang oleh \(displayName)").draw(at: CGPoint(x: 50, y: 248), withAttributes: subAttrs)
 
-            let boxRect = CGRect(x: 72, y: 298, width: size.width - 144, height: 112)
-            let boxPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 24)
-            cg.setFillColor(UIColor.white.withAlphaComponent(0.16).cgColor)
+            let boxRect = CGRect(x: 50, y: 310, width: 700, height: 86)
+            let boxPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 22)
+            cg.setFillColor(UIColor.white.cgColor)
             cg.addPath(boxPath.cgPath)
             cg.fillPath()
 
-            let labelAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 18, weight: .semibold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.8)
-            ]
-            NSString(string: "KODE REFERRAL").draw(at: CGPoint(x: 100, y: 316), withAttributes: labelAttrs)
-
+            let ink = UIColor(red: 0.169, green: 0.227, blue: 0.561, alpha: 1)
             let codeAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: 38, weight: .heavy),
-                .foregroundColor: UIColor.white
+                .font: UIFont.systemFont(ofSize: 22, weight: .bold),
+                .foregroundColor: ink
             ]
-            NSString(string: code.isEmpty ? "GLITCH" : code).draw(at: CGPoint(x: 100, y: 344), withAttributes: codeAttrs)
+            NSString(string: "Kode: \(code.isEmpty ? "GLITCH" : code)").draw(at: CGPoint(x: 76, y: 322), withAttributes: codeAttrs)
 
+            let shownLink = link.count > 52 ? String(link.prefix(50)) + "…" : link
             let linkAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: 20, weight: .medium),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.86)
+                .font: UIFont.systemFont(ofSize: 19, weight: .medium),
+                .foregroundColor: ink
             ]
-            NSString(string: link).draw(
-                in: CGRect(x: 72, y: 444, width: size.width - 144, height: 36),
-                withAttributes: linkAttrs
-            )
+            NSString(string: shownLink).draw(at: CGPoint(x: 76, y: 354), withAttributes: linkAttrs)
         }
     }
 }
@@ -5682,11 +6970,200 @@ private final class GMPhotoSaver: NSObject {
     }
 }
 
+private struct GiftHeroView: View {
+    @Environment(\.colorScheme) private var scheme
+    let pct: Int
+    @State private var startDate = Date()
+
+    var body: some View {
+        let dark = scheme == .dark
+        let vio = GM.violet(dark)
+        VStack(spacing: 12) {
+            ZStack {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
+                    let elapsed = tl.date.timeIntervalSince(startDate)
+                    let p1 = elapsed.truncatingRemainder(dividingBy: 2.8) / 2.8
+                    let p2 = (elapsed + 1.4).truncatingRemainder(dividingBy: 2.8) / 2.8
+                    let tw1 = 0.25 + 0.75 * abs(sin(elapsed * Double.pi / 0.8))
+                    let tw2 = 0.25 + 0.75 * abs(sin((elapsed + 0.5) * Double.pi / 0.9))
+
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(vio.opacity(max(0, 1.0 - p1) * 0.45), lineWidth: 2)
+                            .frame(width: 62, height: 62)
+                            .scaleEffect(1.0 + p1 * 1.1)
+
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(GM.brand(dark).opacity(max(0, 1.0 - p2) * 0.40), lineWidth: 2)
+                            .frame(width: 62, height: 62)
+                            .scaleEffect(1.0 + p2 * 1.1)
+
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(Color(hex: 0xF59E0B).opacity(tw1))
+                            .offset(x: -50, y: -32)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(GM.brand(dark).opacity(tw2))
+                            .offset(x: 52, y: -26)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(vio.opacity(tw1))
+                            .offset(x: -54, y: 24)
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(Color(hex: 0xF59E0B).opacity(tw2))
+                            .offset(x: 48, y: 28)
+
+                        TileView(icon: "gift.fill", tile: GM.tileViolet(dark), size: 62)
+                            .rotationEffect(.degrees(sin(elapsed * Double.pi / 1.4) * 5.0))
+                            .offset(y: -4.0 + 4.0 * cos(elapsed * Double.pi / 1.4))
+                    }
+                }
+            }
+            .frame(height: 118)
+            .frame(maxWidth: .infinity)
+
+            Text("PROGRAM REFERRAL REWARD")
+                .font(.system(size: 11, weight: .heavy))
+                .tracking(1.4)
+                .foregroundColor(GM.vioLabel)
+
+            Text("Dapatkan \(pct)% Bonus dari\nSetoran Pertama Teman!")
+                .font(GMFontLoader.shared.font(22, weight: .heavy))
+                .foregroundColor(GM.ink(dark))
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+        }
+        .onAppear { startDate = Date() }
+    }
+}
+
+private struct StepCardView: View {
+    @Environment(\.colorScheme) private var scheme
+    let n: Int
+    let title: String
+    let text: String
+
+    var body: some View {
+        let dark = scheme == .dark
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: 0x3A63E8), Color(hex: 0x8B5CF6)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Text("\(n)")
+                    .font(GMFontLoader.shared.font(14, weight: .heavy))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 30, height: 30)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(GMFontLoader.shared.font(15, weight: .bold))
+                    .foregroundColor(GM.ink(dark))
+                Text(text)
+                    .font(GMFontLoader.shared.font(13))
+                    .foregroundColor(GM.ink2(dark))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(GM.soft(dark))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(GM.stepLine(dark), lineWidth: 1.5)
+        )
+    }
+}
+
+private struct RefBoxView<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    var vio: Bool = false
+    let content: Content
+
+    init(title: String, vio: Bool = false, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.vio = vio
+        self.content = content()
+    }
+
+    var body: some View {
+        let dark = scheme == .dark
+        VStack(spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.8)
+                .foregroundColor(GM.mute(dark))
+                .multilineTextAlignment(.center)
+            content
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .background(vio ? GM.vioSoft(dark) : GM.soft(dark))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(vio ? GM.vioLine(dark) : GM.softLine(dark), lineWidth: 1.5)
+        )
+    }
+}
+
+private struct ActionPillButton: View {
+    @Environment(\.colorScheme) private var scheme
+    let icon: String
+    let label: String
+    var gradient: [Color]? = nil
+    var foreground: Color? = nil
+    let action: () -> Void
+
+    var body: some View {
+        let dark = scheme == .dark
+        let fg = foreground ?? GM.ink(dark)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .bold))
+                Text(label)
+                    .font(GMFontLoader.shared.font(13, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                Group {
+                    if let g = gradient {
+                        LinearGradient(colors: g, startPoint: .leading, endPoint: .trailing)
+                    } else {
+                        GM.card(dark)
+                    }
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(gradient == nil ? GM.line(dark) : Color.clear, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
+    }
+}
+
 struct ReferralScreen: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
     let onBack: () -> Void
     @State private var shareItems: [Any]? = nil
+    @State private var copied = false
 
     var body: some View {
         let dark = scheme == .dark
@@ -5696,216 +7173,255 @@ struct ReferralScreen: View {
         SubScaffold(title: "Referral", onBack: onBack) {
             if let d = d {
                 let pct = d.optInt("percent")
+                let ref = d.optInt64("ref_balance")
                 let link = d.optString("link")
                 let shareMsg = d.optString("share_text").isEmpty ? link : d.optString("share_text")
                 let cardImage = GMShareCardRenderer.render(name: userName, code: d.optString("code"), link: link)
+                let minDep = d.optInt("min_deposits", 1)
+                let minAge = d.optInt("min_age_days")
+                let dailyMax = d.optInt("daily_max")
+                let paid = d.optInt("paid")
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: 0x3A63E8), Color(hex: 0x8B5CF6)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            ZStack {
-                                Circle()
-                                    .fill(Color.white.opacity(0.11))
-                                    .frame(width: 190, height: 190)
-                                    .offset(x: 120, y: -70)
-                                Circle()
-                                    .fill(Color.white.opacity(0.08))
-                                    .frame(width: 130, height: 130)
-                                    .offset(x: -120, y: 70)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .stroke(Color.white.opacity(0.26), lineWidth: 1)
-                        )
+                VStack(alignment: .leading, spacing: 0) {
+                    GiftHeroView(pct: pct)
+                        .gmRise(0)
 
-                    VStack(spacing: 8) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.white.opacity(0.18))
-                                .frame(width: 68, height: 68)
-                            Image(systemName: "gift.fill")
-                                .font(.system(size: 34))
-                                .foregroundColor(.white)
-                        }
-                        Text("PROGRAM REFERRAL REWARD")
-                            .font(GMFontLoader.shared.font(18, weight: .heavy))
-                            .foregroundColor(.white)
-                            .multilineTextAlignment(.center)
-                        Text("Dapatkan \(pct)% bonus dari setoran pertama teman!")
-                            .font(GMFontLoader.shared.font(13))
-                            .foregroundColor(.white.opacity(0.9))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(22)
-                }
-                .shadow(color: Color(hex: 0x8B5CF6).opacity(dark ? 0.35 : 0.25), radius: 18, x: 0, y: 10)
-                .gmRise(0)
+                    Spacer().frame(height: 16)
+                    StepCardView(n: 1, title: "Bagikan Link", text: "Undang teman lewat link referral kamu.")
+                        .gmRise(1)
+                    Spacer().frame(height: 12)
+                    StepCardView(
+                        n: 2,
+                        title: "Teman Stor Gmail",
+                        text: "Teman daftar & mengirim stor Gmail sampai \(minDep) setoran di-ACC" + (minAge > 0 ? " (akun minimal \(minAge) hari)." : ".")
+                    )
+                    .gmRise(2)
+                    Spacer().frame(height: 12)
+                    StepCardView(
+                        n: 3,
+                        title: "Bonus Otomatis",
+                        text: "\(pct)% hasil stor teman masuk ke saldo referral kamu (sekali per teman, setelah syarat terpenuhi). Stor selanjutnya milik teman 100%."
+                    )
+                    .gmRise(3)
 
-                GCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ReferralStepRow(n: "1", title: "Bagikan link", text: "Undang teman lewat link referral kamu.")
-                        ReferralStepRow(n: "2", title: "Teman stor Gmail", text: "Teman daftar dan mengirim stor Gmail pertamanya.")
-                        ReferralStepRow(n: "3", title: "Bonus otomatis", text: "\(pct)% hasil stor pertama teman masuk ke saldo referral. Stor selanjutnya milik teman 100%.")
-                    }
-                }
-                .gmRise(1)
+                    Text(
+                        "Bonus tidak diberikan untuk akun ganda: perangkat, jaringan/IP, atau email yang sama dengan pengundang atau teman lain."
+                            + (dailyMax > 0 ? " Maksimal \(dailyMax) bonus per 24 jam." : "")
+                    )
+                    .font(GMFontLoader.shared.font(12))
+                    .foregroundColor(GM.mute(dark))
+                    .padding(.top, 10)
 
-                let ref = d.optInt64("ref_balance")
-                GCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Saldo referral (belum diklaim)")
-                            .font(GMFontLoader.shared.font(12))
-                            .foregroundColor(GM.mute(dark))
+                    Spacer().frame(height: 22)
+                    RefBoxView(title: "Saldo referral (belum diklaim)") {
                         AnimatedCurrencyText(target: ref)
-                            .font(GMFontLoader.shared.font(28, weight: .heavy))
+                            .font(GMFontLoader.shared.font(34, weight: .heavy))
                             .foregroundColor(GM.ink(dark))
-                        Text("Klaim untuk memasukkan ke saldo utama, baru bisa ditarik ke e-wallet.")
-                            .font(GMFontLoader.shared.font(12))
+                        Text("Klaim untuk masukkan ke saldo utama, baru bisa ditarik ke e-wallet.")
+                            .font(GMFontLoader.shared.font(13))
                             .foregroundColor(GM.mute(dark))
+                            .multilineTextAlignment(.center)
                         GButton(
                             text: "Klaim ke Saldo Utama",
                             enabled: ref > 0 && !vm.busy,
-                            color: GM.tileViolet(dark).fg
+                            color: GM.violet(dark)
                         ) {
                             vm.act("claim_referral", refresh: ["referral", "wallet"], successTitle: "Bonus diklaim")
                         }
-                        .padding(.top, 6)
+                        .padding(.top, 8)
                     }
-                }
-                .gmRise(2)
+                    .gmRise(4)
 
-                GCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Total bonus referral (sepanjang waktu)")
-                            .font(GMFontLoader.shared.font(12))
-                            .foregroundColor(GM.mute(dark))
+                    Spacer().frame(height: 20)
+                    RefBoxView(title: "Total bonus referral (sepanjang waktu)", vio: true) {
                         AnimatedCurrencyText(target: d.optInt64("total"))
-                            .font(GMFontLoader.shared.font(22, weight: .heavy))
-                            .foregroundColor(GM.tileViolet(dark).fg)
-                        let paid = d.optInt("paid")
+                            .font(GMFontLoader.shared.font(27, weight: .heavy))
+                            .foregroundColor(GM.violet(dark))
                         Text(paid > 0 ? "\(paid) teman sudah memberi bonus." : "Belum ada teman yang menyetor.")
-                            .font(GMFontLoader.shared.font(12))
+                            .font(GMFontLoader.shared.font(13))
                             .foregroundColor(GM.mute(dark))
+                            .multilineTextAlignment(.center)
                     }
-                }
-                .gmRise(3)
+                    .gmRise(5)
 
-                GCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionTitle(text: "Link referral kamu")
+                    Spacer().frame(height: 24)
+                    SectionTitle(text: "Link referral anda")
+                        .gmRise(6)
+                    Spacer().frame(height: 10)
+                    HStack(spacing: 10) {
                         Text(link)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(GM.ink2(dark))
-                            .padding(12)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundColor(GM.violet(dark))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(GM.bg(dark))
+                            .frame(height: 48)
+                            .background(GM.card(dark))
+                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .stroke(GM.line(dark), lineWidth: 1.5)
+                            )
+
+                        Button(action: {
+                            copyToClipboard(link, vm: vm)
+                            copied = true
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                                copied = false
+                            }
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text(copied ? "Tersalin" : "Salin")
+                                    .font(GMFontLoader.shared.font(13, weight: .bold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 48)
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(hex: 0x3A63E8), Color(hex: 0x8B5CF6)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        HStack(spacing: 10) {
-                            GhostButton(text: "Salin", color: GM.brand(dark)) {
-                                copyToClipboard(link, vm: vm)
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: false))
+                    }
+                    .gmRise(6)
+
+                    Spacer().frame(height: 24)
+                    SectionTitle(text: "Kartu bagikan")
+                        .gmRise(7)
+                    Spacer().frame(height: 10)
+                    Image(uiImage: cardImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .gmShineOnce(delay: 0.9, duration: 1.3)
+                        .shadow(color: GM.cardShadow(dark), radius: 10, x: 0, y: 4)
+                        .gmRise(7)
+
+                    Spacer().frame(height: 12)
+                    HStack(spacing: 10) {
+                        ActionPillButton(
+                            icon: "bubble.left.fill",
+                            label: "WhatsApp",
+                            gradient: [Color(hex: 0x10B981), Color(hex: 0x059669)],
+                            foreground: .white
+                        ) {
+                            let q = shareMsg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                            if let u = URL(string: "https://wa.me/?text=\(q)") {
+                                UIApplication.shared.open(u)
                             }
-                            GhostButton(text: "Bagikan", color: GM.brand(dark)) {
-                                shareItems = [shareMsg]
+                        }
+                        ActionPillButton(
+                            icon: "paperplane.fill",
+                            label: "Telegram",
+                            gradient: [Color(hex: 0x2B7DF2), Color(hex: 0x4B47DC)],
+                            foreground: .white
+                        ) {
+                            let uEnc = link.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                            let tEnc = "Ayo gabung Glitch Mail, setor Gmail dapat saldo!".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                            if let u = URL(string: "https://t.me/share/url?url=\(uEnc)&text=\(tEnc)") {
+                                UIApplication.shared.open(u)
                             }
                         }
                     }
-                }
-                .gmRise(4)
+                    .gmRise(8)
 
-                GCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionTitle(text: "Kartu bagikan")
-                        Image(uiImage: cardImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .shadow(color: GM.cardShadow(dark), radius: 10, x: 0, y: 4)
-
-                        HStack(spacing: 10) {
-                            GButton(text: "WhatsApp", color: GM.green(dark)) {
-                                let q = shareMsg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                                if let u = URL(string: "https://wa.me/?text=\(q)") {
-                                    UIApplication.shared.open(u)
-                                }
-                            }
-                            GhostButton(text: "Telegram", color: GM.brand(dark)) {
-                                let uEnc = link.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                                let tEnc = "Ayo gabung Glitch Mail, setor Gmail dapat saldo!".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                                if let u = URL(string: "https://t.me/share/url?url=\(uEnc)&text=\(tEnc)") {
-                                    UIApplication.shared.open(u)
-                                }
-                            }
+                    Spacer().frame(height: 10)
+                    HStack(spacing: 10) {
+                        ActionPillButton(icon: "square.and.arrow.up", label: "Bagikan") {
+                            shareItems = [cardImage, shareMsg]
                         }
-
-                        HStack(spacing: 10) {
-                            GhostButton(text: "Bagikan", color: GM.brand(dark)) {
-                                shareItems = [cardImage, shareMsg]
-                            }
-                            GhostButton(text: "Unduh gambar", color: GM.brand(dark)) {
-                                GMPhotoSaver.shared.save(cardImage) { ok in
-                                    if ok {
-                                        GMHaptic.notify(true)
-                                        vm.showToast("Gambar disimpan di Galeri Foto.")
-                                    } else {
-                                        shareItems = [cardImage, shareMsg]
-                                    }
+                        ActionPillButton(icon: "arrow.down.circle.fill", label: "Unduh gambar") {
+                            GMPhotoSaver.shared.save(cardImage) { ok in
+                                if ok {
+                                    GMHaptic.notify(true)
+                                    vm.showToast("Gambar disimpan di Galeri Foto.")
+                                } else {
+                                    shareItems = [cardImage, shareMsg]
                                 }
                             }
                         }
                     }
-                }
-                .gmRise(5)
+                    .gmRise(8)
 
-                GCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionTitle(text: "Daftar undangan teman")
-                        let friends = d.objs("friends")
-                        if friends.isEmpty {
-                            EmptyStateView(icon: "person.2.fill", text: "Belum ada teman bergabung.")
-                        } else {
-                            ForEach(Array(friends.enumerated()), id: \.offset) { idx, f in
-                                HStack(spacing: 12) {
-                                    AvatarView(name: f.optString("name"), url: nil, token: vm.authToken(), size: 40)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(f.optString("name"))
-                                            .font(GMFontLoader.shared.font(14, weight: .semibold))
-                                            .foregroundColor(GM.ink(dark))
-                                        Text("Bergabung \(f.optString("joined"))")
-                                            .font(GMFontLoader.shared.font(11))
-                                            .foregroundColor(GM.mute(dark))
-                                    }
-                                    Spacer()
-                                    if f.isNull("bonus") {
-                                        StatusPill(status: "pending")
-                                    } else {
-                                        Text("+\(formatRp(f.optInt64("bonus")))")
-                                            .font(GMFontLoader.shared.font(11, weight: .bold))
-                                            .monospacedDigit()
-                                            .foregroundColor(GM.tileGreen(dark).fg)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(GM.tileGreen(dark).bg)
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                .gmRise(min(idx, 5))
+                    Spacer().frame(height: 24)
+                    SectionTitle(text: "Daftar undangan teman")
+                        .gmRise(9)
+                    Spacer().frame(height: 10)
+                    let friends = d.objs("friends")
+                    if friends.isEmpty {
+                        Text("Belum ada teman bergabung.")
+                            .font(GMFontLoader.shared.font(13.5).italic())
+                            .foregroundColor(GM.mute(dark))
+                            .frame(maxWidth: .infinity)
+                            .padding(22)
+                            .background(GM.soft(dark))
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .stroke(GM.softLine(dark), lineWidth: 1.5)
+                            )
+                    } else {
+                        ForEach(Array(friends.enumerated()), id: \.offset) { idx, f in
+                            if idx > 0 {
+                                Rectangle().fill(GM.line(dark)).frame(height: 1)
                             }
+                            HStack(spacing: 14) {
+                                AvatarView(name: f.optString("name"), url: nil, token: vm.authToken(), size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.optString("name"))
+                                        .font(GMFontLoader.shared.font(14, weight: .heavy))
+                                        .foregroundColor(GM.ink(dark))
+                                    Text("Bergabung \(f.optString("joined"))")
+                                        .font(GMFontLoader.shared.font(11))
+                                        .foregroundColor(GM.mute(dark))
+                                }
+                                Spacer()
+                                if f.isNull("bonus") {
+                                    let statusLabel = f.optInt("acc") > 0 ? "Menunggu syarat" : "Belum stor"
+                                    Text(statusLabel)
+                                        .font(GMFontLoader.shared.font(12, weight: .bold))
+                                        .foregroundColor(GM.tileAmber(dark).fg)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(GM.tileAmber(dark).bg)
+                                        .clipShape(Capsule())
+                                } else {
+                                    Text("+\(formatRp(f.optInt64("bonus")))")
+                                        .font(GMFontLoader.shared.font(12, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundColor(GM.tileGreen(dark).fg)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(GM.tileGreen(dark).bg)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            .padding(.vertical, 12)
+                            .gmRise(min(idx, 5))
                         }
                     }
                 }
-                .gmRise(5)
+                .padding(18)
+                .background(GM.card(dark))
+                .gmAuroraSheen(GM.violet(dark).opacity(0.10), GM.brand(dark).opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .stroke(GM.line(dark), lineWidth: 1)
+                )
             } else {
-                SkeletonBlock(height: 200).gmRise(0)
-                SkeletonBlock(height: 150).gmRise(1)
+                SkeletonBlock(height: 230).gmRise(0)
+                SkeletonBlock(height: 120).gmRise(1)
+                SkeletonBlock(height: 150).gmRise(2)
             }
         }
         .sheet(isPresented: Binding(
@@ -5914,34 +7430,6 @@ struct ReferralScreen: View {
         )) {
             if let items = shareItems {
                 ShareSheet(items: items)
-            }
-        }
-    }
-}
-
-private struct ReferralStepRow: View {
-    @Environment(\.colorScheme) private var scheme
-    let n: String
-    let title: String
-    let text: String
-
-    var body: some View {
-        let dark = scheme == .dark
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle().fill(GM.tileViolet(dark).bg)
-                Text(n)
-                    .font(GMFontLoader.shared.font(14, weight: .heavy))
-                    .foregroundColor(GM.tileViolet(dark).fg)
-            }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(GMFontLoader.shared.font(14, weight: .bold))
-                    .foregroundColor(GM.ink(dark))
-                Text(text)
-                    .font(GMFontLoader.shared.font(12))
-                    .foregroundColor(GM.mute(dark))
             }
         }
     }
@@ -6761,93 +8249,671 @@ struct NotifScreen: View {
     }
 }
 
-// MARK: - Live Chat Views
+// MARK: - Live Chat Helpers & Voice Recording
+
+private func fmtChatMs(_ ms: Int) -> String {
+    let s = max(0, ms / 1000)
+    let m = s / 60
+    let r = s % 60
+    return String(format: "%d:%02d", m, r)
+}
+
+private func chatDayLabel(_ d: String) -> String {
+    let key = String(d.prefix(10))
+    guard key.count == 10 else { return "" }
+    let iso = DateFormatter()
+    iso.locale = Locale(identifier: "en_US_POSIX")
+    iso.timeZone = TimeZone(identifier: "Asia/Jakarta") ?? .current
+    iso.dateFormat = "yyyy-MM-dd"
+    let now = Date()
+    let today = iso.string(from: now)
+    let yesterday = iso.string(from: now.addingTimeInterval(-86400))
+    if key == today { return "Hari ini" }
+    if key == yesterday { return "Kemarin" }
+    if let parsed = iso.date(from: key) {
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "id_ID")
+        out.timeZone = TimeZone(identifier: "Asia/Jakarta") ?? .current
+        out.dateFormat = "d MMMM yyyy"
+        return out.string(from: parsed)
+    }
+    return key
+}
+
+private func chatSameSender(_ a: JObj, _ b: JObj) -> Bool {
+    b.optString("who") != "sys"
+        && a.optString("who") == b.optString("who")
+        && a.optString("name") == b.optString("name")
+        && a.optString("d") == b.optString("d")
+}
+
+private func chatFieldBg(_ dark: Bool) -> Color {
+    dark ? GM.soft(dark) : Color(hex: 0xF1F4FB)
+}
 
 @MainActor
-final class AudioBubblePlayer: ObservableObject {
-    @Published var isPlaying: Bool = false
-    private var player: AVPlayer? = nil
-    private var endObserver: NSObjectProtocol? = nil
+final class VoicePlaybackManager {
+    static let shared = VoicePlaybackManager()
+    var stopCurrent: (() -> Void)? = nil
+}
+
+@MainActor
+final class VoiceRecorder: ObservableObject {
+    static let maxSec = 120
+    static let minMs = 700
+
+    @Published var isRecording: Bool = false
+    @Published var elapsedMs: Int = 0
+    @Published var levels: [Float] = []
+
+    private var recorder: AVAudioRecorder? = nil
+    private var fileURL: URL? = nil
+    private var startedAt: Date? = nil
+    private var timer: Timer? = nil
+    private var onAutoMax: (() -> Void)? = nil
 
     deinit {
-        if let obs = endObserver { NotificationCenter.default.removeObserver(obs) }
+        timer?.invalidate()
+        recorder?.stop()
+        if let url = fileURL {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
-    func toggle(urlString: String, token: String?) {
-        if isPlaying {
-            player?.pause()
-            isPlaying = false
+    func requestAndStart(
+        onAutoMax: @escaping () -> Void,
+        onDenied: @escaping () -> Void,
+        onFail: @escaping () -> Void
+    ) {
+        let session = AVAudioSession.sharedInstance()
+        switch session.recordPermission {
+        case .granted:
+            if start(onAutoMax: onAutoMax) {
+                // started
+            } else {
+                onFail()
+            }
+        case .denied:
+            onDenied()
+        case .undetermined:
+            session.requestRecordPermission { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if granted {
+                        if !self.start(onAutoMax: onAutoMax) {
+                            onFail()
+                        }
+                    } else {
+                        onDenied()
+                    }
+                }
+            }
+        @unknown default:
+            onDenied()
+        }
+    }
+
+    @discardableResult
+    func start(onAutoMax: @escaping () -> Void) -> Bool {
+        cancel()
+        VoicePlaybackManager.shared.stopCurrent?()
+        self.onAutoMax = onAutoMax
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vn_\(Int(Date().timeIntervalSince1970 * 1000)).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64000
+        ]
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setActive(true)
+            let rec = try AVAudioRecorder(url: url, settings: settings)
+            rec.isMeteringEnabled = true
+            guard rec.record() else {
+                cancel()
+                return false
+            }
+            recorder = rec
+            fileURL = url
+            startedAt = Date()
+            elapsedMs = 0
+            levels = []
+            isRecording = true
+
+            timer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.tick()
+                }
+            }
+            return true
+        } catch {
+            cancel()
+            return false
+        }
+    }
+
+    private func tick() {
+        guard isRecording, let rec = recorder, let started = startedAt else { return }
+        let ms = max(0, Int(Date().timeIntervalSince(started) * 1000))
+        elapsedMs = ms
+        rec.updateMeters()
+        let power = rec.averagePower(forChannel: 0) // -160..0 dB
+        let norm = max(0, min(1, Float((power + 52) / 52)))
+        levels.append(norm)
+        if levels.count > 80 {
+            levels.removeFirst(levels.count - 80)
+        }
+        if ms >= Self.maxSec * 1000 {
+            onAutoMax?()
+        }
+    }
+
+    func finish() -> (Data, Int)? {
+        timer?.invalidate()
+        timer = nil
+        let rec = recorder
+        let url = fileURL
+        let ms: Int
+        if let started = startedAt {
+            ms = max(elapsedMs, Int(Date().timeIntervalSince(started) * 1000))
+        } else {
+            ms = elapsedMs
+        }
+        recorder = nil
+        fileURL = nil
+        startedAt = nil
+        isRecording = false
+        rec?.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+
+        guard let fileUrl = url else { return nil }
+        defer { try? FileManager.default.removeItem(at: fileUrl) }
+        guard ms >= Self.minMs, let data = try? Data(contentsOf: fileUrl), !data.isEmpty else {
+            return nil
+        }
+        let sec = min(180, max(1, (ms + 500) / 1000))
+        return (data, sec)
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+        recorder?.stop()
+        recorder = nil
+        if let url = fileURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        fileURL = nil
+        startedAt = nil
+        elapsedMs = 0
+        levels = []
+        isRecording = false
+        onAutoMax = nil
+    }
+}
+
+@MainActor
+final class AudioBubblePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published var isPlaying: Bool = false
+    @Published var isLoading: Bool = false
+    @Published var isReady: Bool = false
+    @Published var posMs: Int = 0
+    @Published var totalMs: Int = 1000
+    @Published var speed: Float = 1.0
+
+    private var player: AVAudioPlayer? = nil
+    private var timer: Timer? = nil
+
+    deinit {
+        timer?.invalidate()
+        player?.stop()
+    }
+
+    func configureInitialDuration(_ durSec: Int) {
+        if !isReady {
+            totalMs = max(1, durSec) * 1000
+        }
+    }
+
+    func toggle(msgId: Int64, vm: AppViewModel) {
+        if let p = player, isReady {
+            if isPlaying {
+                pause()
+            } else {
+                begin(p)
+            }
             return
         }
-        if let player = player {
-            player.play()
-            isPlaying = true
-            return
-        }
-        guard let url = URL(string: urlString) else { return }
-        var headers: [String: String] = ["X-App-Version": GMConfig.versionCode]
-        if let tok = token, !tok.isEmpty { headers["X-Auth-Token"] = tok }
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let item = AVPlayerItem(asset: asset)
-        let p = AVPlayer(playerItem: item)
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                self?.isPlaying = false
-                self?.player?.seek(to: .zero)
+        guard !isLoading else { return }
+        isLoading = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let fileURL = await vm.chatAudioFile(msgId: msgId) else {
+                self.isLoading = false
+                vm.showToast("Pesan suara tidak bisa diunduh.")
+                return
+            }
+            do {
+                let p = try AVAudioPlayer(contentsOf: fileURL)
+                p.delegate = self
+                p.enableRate = true
+                p.prepareToPlay()
+                if p.duration > 0 {
+                    self.totalMs = max(1000, Int(p.duration * 1000))
+                }
+                self.player = p
+                self.isReady = true
+                self.isLoading = false
+                self.begin(p)
+            } catch {
+                self.isLoading = false
+                self.isReady = false
+                vm.showToast("Pesan suara tidak bisa diputar.")
             }
         }
-        self.player = p
-        p.play()
-        isPlaying = true
+    }
+
+    func seek(fraction: Double) {
+        guard let p = player, isReady else { return }
+        let clamped = max(0, min(1, fraction))
+        let targetSec = clamped * (p.duration > 0 ? p.duration : Double(totalMs) / 1000.0)
+        p.currentTime = targetSec
+        posMs = Int(targetSec * 1000)
+    }
+
+    func cycleSpeed() {
+        if speed == 1.0 { speed = 1.5 }
+        else if speed == 1.5 { speed = 2.0 }
+        else { speed = 1.0 }
+        if isPlaying {
+            player?.rate = speed
+        }
+    }
+
+    func pause() {
+        player?.pause()
+        isPlaying = false
+        stopProgressTimer()
+    }
+
+    private func begin(_ p: AVAudioPlayer) {
+        let stopBlock: () -> Void = { [weak self] in
+            self?.pause()
+        }
+        if let prev = VoicePlaybackManager.shared.stopCurrent {
+            prev()
+        }
+        VoicePlaybackManager.shared.stopCurrent = stopBlock
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            // Best-effort audio session activation
+        }
+        if posMs >= totalMs - 150 {
+            p.currentTime = 0
+            posMs = 0
+        }
+        p.enableRate = true
+        p.rate = speed
+        if p.play() {
+            isPlaying = true
+            startProgressTimer()
+        }
+    }
+
+    private func startProgressTimer() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let p = self.player, self.isPlaying else { return }
+                self.posMs = Int(p.currentTime * 1000)
+            }
+        }
+    }
+
+    private func stopProgressTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    @objc nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isPlaying = false
+            self.posMs = 0
+            self.player?.currentTime = 0
+            self.stopProgressTimer()
+        }
+    }
+}
+
+private struct ChatWaveformView: View {
+    let seed: Int64
+    let progress: Double
+    let playedColor: Color
+    let restColor: Color
+    let onSeek: (Double) -> Void
+
+    private var heights: [CGFloat] {
+        var state = UInt64(bitPattern: seed &* 7919 &+ 17)
+        if state == 0 { state = 0x9E3779B97F4A7C15 }
+        var prev: CGFloat = 0.5
+        var out: [CGFloat] = []
+        out.reserveCapacity(30)
+        for _ in 0..<30 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let unit = CGFloat((state >> 32) & 0xFFFF) / 65535.0
+            prev = min(1.0, max(0.18, prev * 0.45 + unit * 0.55))
+            out.append(prev)
+        }
+        return out
+    }
+
+    var body: some View {
+        let bars = heights
+        GeometryReader { geo in
+            Canvas { ctx, size in
+                let count = bars.count
+                let gap: CGFloat = 3
+                let w = max(1.5, (size.width - gap * CGFloat(count - 1)) / CGFloat(count))
+                for i in 0..<count {
+                    let h = size.height * bars[i]
+                    let x = CGFloat(i) * (w + gap)
+                    let y = (size.height - h) / 2
+                    let rect = CGRect(x: x, y: y, width: w, height: h)
+                    let active = (Double(i) + 0.5) / Double(count) <= progress
+                    ctx.fill(
+                        Path(roundedRect: rect, cornerRadius: w / 2),
+                        with: .color(active ? playedColor : restColor)
+                    )
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        let w = max(1, geo.size.width)
+                        onSeek(Double(v.location.x / w))
+                    }
+            )
+        }
     }
 }
 
 private struct AudioBubbleView: View {
     @Environment(\.colorScheme) private var scheme
-    let urlString: String
+    @ObservedObject var vm: AppViewModel
+    let msgId: Int64
     let dur: Int
     let mine: Bool
-    let token: String?
+    let time: String
+    let read: Bool
     @StateObject private var audio = AudioBubblePlayer()
-    @State private var pulse: Bool = false
 
     var body: some View {
-        let fg: Color = mine ? .white : GM.brand(scheme == .dark)
-        Button(action: {
-            GMHaptic.light()
-            audio.toggle(urlString: urlString, token: token)
-        }) {
-            HStack(spacing: 8) {
-                ZStack {
-                    if audio.isPlaying {
+        let dark = scheme == .dark
+        let fg: Color = mine ? .white : GM.brand(dark)
+        let restBar: Color = mine ? Color.white.opacity(0.38) : GM.brand(dark).opacity(0.28)
+        let btnBg: Color = mine ? Color.white.opacity(0.22) : GM.tileBlue(dark).bg
+        let progress = audio.totalMs > 0 ? min(1.0, max(0.0, Double(audio.posMs) / Double(audio.totalMs))) : 0.0
+        let speedLabel: String = audio.speed == 1.0 ? "1x" : (audio.speed == 1.5 ? "1,5x" : "2x")
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Button(action: {
+                    GMHaptic.light()
+                    audio.toggle(msgId: msgId, vm: vm)
+                }) {
+                    ZStack {
                         Circle()
-                            .fill(fg.opacity(0.18))
-                            .frame(width: 26, height: 26)
-                            .scaleEffect(pulse ? 1.25 : 0.95)
-                            .opacity(pulse ? 0.35 : 0.85)
+                            .fill(btnBg)
+                        if audio.isLoading {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: fg))
+                                .scaleEffect(0.75)
+                        } else {
+                            Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(fg)
+                        }
                     }
-                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(fg)
+                    .frame(width: 42, height: 42)
                 }
-                .frame(width: 26, height: 26)
-                Text("Pesan suara · \(dur)s")
-                    .font(GMFontLoader.shared.font(13, weight: .semibold))
+                .buttonStyle(GMPressableStyle(scale: 0.92, haptic: false))
+
+                ChatWaveformView(
+                    seed: msgId,
+                    progress: progress,
+                    playedColor: fg,
+                    restColor: restBar
+                ) { frac in
+                    audio.seek(fraction: frac)
+                }
+                .frame(height: 30)
+            }
+
+            HStack(spacing: 8) {
+                Spacer().frame(width: 44)
+                Text(fmtChatMs((audio.isPlaying || audio.posMs > 0) ? audio.posMs : audio.totalMs))
+                    .font(GMFontLoader.shared.font(11, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundColor(fg)
+                    .foregroundColor(fg.opacity(0.85))
+                if audio.isReady {
+                    Button(action: {
+                        GMHaptic.selection()
+                        audio.cycleSpeed()
+                    }) {
+                        Text(speedLabel)
+                            .font(GMFontLoader.shared.font(10, weight: .bold))
+                            .foregroundColor(fg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(btnBg)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(GMPressableStyle(scale: 0.92, haptic: false))
+                }
+                Spacer(minLength: 8)
+                ChatMetaView(time: time, mine: mine, read: read)
             }
         }
-        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: false))
-        .onChange(of: audio.isPlaying) { playing in
-            if playing {
-                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
-                    pulse = true
+        .frame(minWidth: 210, maxWidth: 250)
+        .onAppear {
+            audio.configureInitialDuration(dur)
+        }
+        .onDisappear {
+            audio.pause()
+        }
+    }
+}
+
+private struct ChatMetaView: View {
+    @Environment(\.colorScheme) private var scheme
+    let time: String
+    let mine: Bool
+    let read: Bool
+    var onMedia: Bool = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        let baseColor: Color = onMedia ? .white : (mine ? Color.white.opacity(0.78) : GM.mute(dark))
+        let content = HStack(spacing: 3) {
+            Text(time)
+                .font(GMFontLoader.shared.font(10))
+                .foregroundColor(baseColor)
+            if mine {
+                ZStack(alignment: .leading) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                    if read {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .offset(x: 3.5)
+                    }
                 }
-            } else {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    pulse = false
+                .frame(width: read ? 14 : 10, height: 11, alignment: .leading)
+                .foregroundColor(read ? Color(hex: 0x9FF2FF) : baseColor)
+            }
+        }
+        if onMedia {
+            content
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.black.opacity(0.47))
+                .clipShape(Capsule())
+        } else {
+            content
+        }
+    }
+}
+
+private struct DayChipView: View {
+    @Environment(\.colorScheme) private var scheme
+    let label: String
+
+    var body: some View {
+        let dark = scheme == .dark
+        HStack {
+            Spacer()
+            Text(label)
+                .font(GMFontLoader.shared.font(11, weight: .semibold))
+                .foregroundColor(GM.mute(dark))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(GM.card(dark))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(GM.line(dark), lineWidth: 1))
+            Spacer()
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+private struct TypingBubbleView: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var active: Bool = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        let shape = ChatBubbleShape(tl: 20, tr: 20, br: 20, bl: 6)
+        HStack(alignment: .bottom, spacing: 0) {
+            Spacer().frame(width: 38)
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .fill(GM.mute(dark))
+                        .frame(width: 7, height: 7)
+                        .offset(y: active ? -5 : 0)
+                        .animation(
+                            .easeInOut(duration: 0.38)
+                                .repeatForever(autoreverses: true)
+                                .delay(Double(i) * 0.13),
+                            value: active
+                        )
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(GM.card(dark))
+            .clipShape(shape)
+            .overlay(shape.stroke(GM.line(dark), lineWidth: 1))
+            Spacer()
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        .onAppear {
+            active = true
+        }
+    }
+}
+
+private struct EmptyChatView: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let text: String
+
+    var body: some View {
+        let dark = scheme == .dark
+        VStack(spacing: 0) {
+            Spacer()
+            ZStack {
+                Circle()
+                    .fill(GM.grad)
+                    .frame(width: 88, height: 88)
+                    .shadow(color: GM.heroGlow(dark), radius: 14, x: 0, y: 6)
+                Image(systemName: "headphones")
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            .gmRise(0)
+
+            Spacer().frame(height: 18)
+            Text(title)
+                .font(GMFontLoader.shared.font(18, weight: .heavy))
+                .foregroundColor(GM.ink(dark))
+                .multilineTextAlignment(.center)
+                .gmRise(1)
+
+            Spacer().frame(height: 6)
+            Text(text)
+                .font(GMFontLoader.shared.font(13))
+                .foregroundColor(GM.mute(dark))
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .gmRise(2)
+
+            Spacer().frame(height: 14)
+            HStack(spacing: 6) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(GM.tileBlue(dark).fg)
+                Text("Bisa kirim teks, foto, dan pesan suara")
+                    .font(GMFontLoader.shared.font(12, weight: .semibold))
+                    .foregroundColor(GM.tileBlue(dark).fg)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(GM.tileBlue(dark).bg)
+            .clipShape(Capsule())
+            .gmRise(3)
+            Spacer()
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct ChatImagePreviewOverlay: View {
+    @ObservedObject var vm: AppViewModel
+    let url: String
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.95)
+                .ignoresSafeArea()
+                .onTapGesture { onClose() }
+
+            AuthAsyncImage(urlString: url, token: vm.authToken(), fallbackText: "Foto", contentMode: .fit)
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onTapGesture { onClose() }
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white.opacity(0.16))
+                    .clipShape(Circle())
+            }
+            .padding(.top, 14)
+            .padding(.trailing, 16)
         }
     }
 }
@@ -6885,6 +8951,12 @@ private struct ChatBubbleView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
     let m: JObj
+    var showAvatar: Bool = true
+    var tail: Bool = true
+    var readUpto: Int64 = 0
+    var animateEntrance: Bool = false
+    var onPreview: (String) -> Void = { _ in }
+    @State private var appeared: Bool = false
 
     var body: some View {
         let dark = scheme == .dark
@@ -6897,189 +8969,272 @@ private struct ChatBubbleView: View {
                     .foregroundColor(GM.mute(dark))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(dark ? Color(hex: 0x1A2642) : Color(hex: 0xE6EBF6))
-                    .clipShape(Capsule())
+                    .padding(.vertical, 6)
+                    .background(GM.soft(dark))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(GM.softLine(dark), lineWidth: 1)
+                    )
+                    .frame(maxWidth: 300)
                 Spacer()
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         } else {
             let mine = who == "me"
             let kind = m.optString("kind")
+            let msgId = m.optInt64("id")
+            let read = mine && msgId > 0 && msgId <= readUpto
+            let time = m.optString("t")
+            let big: CGFloat = 20
+            let small: CGFloat = tail ? 6 : big
             let bubbleShape = ChatBubbleShape(
-                tl: 18,
-                tr: 18,
-                br: mine ? 4 : 18,
-                bl: mine ? 18 : 4
+                tl: big,
+                tr: big,
+                br: mine ? small : big,
+                bl: mine ? big : small
             )
-            HStack(alignment: .bottom, spacing: 8) {
-                if mine { Spacer(minLength: 40) }
-                if !mine {
-                    let avName = m.optString("name").isEmpty ? m.optString("ini") : m.optString("name")
-                    AvatarView(name: avName, url: siteUrl(m.optString("av")), token: vm.authToken(), size: 30)
-                }
-                VStack(alignment: mine ? .trailing : .leading, spacing: 2) {
-                    Group {
-                        if kind == "image", let u = siteUrl(m.optString("url")) {
-                            AuthAsyncImage(urlString: u, token: vm.authToken(), fallbackText: "Foto", contentMode: .fit)
-                                .frame(maxWidth: 230, maxHeight: 280)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .padding(4)
-                        } else if kind == "audio", let u = siteUrl(m.optString("url")) {
-                            AudioBubbleView(urlString: u, dur: m.optInt("dur"), mine: mine, token: vm.authToken())
-                                .padding(12)
-                        } else {
-                            Text(m.optString("body"))
-                                .font(GMFontLoader.shared.font(14))
-                                .foregroundColor(mine ? .white : GM.ink(dark))
-                                .padding(12)
-                        }
-                    }
-                    .background(
-                        Group {
-                            if mine { GM.grad } else { GM.card(dark) }
-                        }
-                    )
-                    .clipShape(bubbleShape)
-                    .overlay(
-                        bubbleShape
-                            .stroke(mine ? Color.white.opacity(0.18) : GM.line(dark), lineWidth: 1)
-                    )
-                    .shadow(color: mine ? GM.heroGlow(dark).opacity(0.55) : GM.cardShadow(dark), radius: 7, x: 0, y: 3)
+            let popActive = animateEntrance ? appeared : true
 
-                    Text(m.optString("t"))
-                        .font(GMFontLoader.shared.font(10))
-                        .foregroundColor(GM.mute(dark))
-                        .padding(.horizontal, 4)
+            HStack(alignment: .bottom, spacing: 8) {
+                if mine { Spacer(minLength: 48) }
+                if !mine {
+                    if showAvatar {
+                        let avName = m.optString("name").isEmpty ? m.optString("ini") : m.optString("name")
+                        AvatarView(name: avName, url: siteUrl(m.optString("av")), token: vm.authToken(), size: 30)
+                    } else {
+                        Spacer().frame(width: 30)
+                    }
                 }
-                if !mine { Spacer(minLength: 40) }
+                Group {
+                    if kind == "image", let u = siteUrl(m.optString("url")) {
+                        ZStack(alignment: .bottomTrailing) {
+                            AuthAsyncImage(urlString: u, token: vm.authToken(), fallbackText: "Foto", contentMode: .fit)
+                                .frame(maxWidth: 240, maxHeight: 300)
+                                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                                .onTapGesture {
+                                    onPreview(u)
+                                }
+                            ChatMetaView(time: time, mine: mine, read: read, onMedia: true)
+                                .padding(6)
+                        }
+                        .padding(3)
+                    } else if kind == "audio" {
+                        AudioBubbleView(
+                            vm: vm,
+                            msgId: msgId,
+                            dur: m.optInt("dur"),
+                            mine: mine,
+                            time: time,
+                            read: read
+                        )
+                        .padding(12)
+                    } else {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(m.optString("body"))
+                                .font(GMFontLoader.shared.font(15))
+                                .foregroundColor(mine ? .white : GM.ink(dark))
+                                .fixedSize(horizontal: false, vertical: true)
+                            ChatMetaView(time: time, mine: mine, read: read)
+                        }
+                        .padding(12)
+                    }
+                }
+                .frame(maxWidth: 290, alignment: mine ? .trailing : .leading)
+                .background(
+                    Group {
+                        if mine { GM.grad } else { GM.card(dark) }
+                    }
+                )
+                .clipShape(bubbleShape)
+                .overlay(
+                    bubbleShape
+                        .stroke(mine ? Color.white.opacity(0.18) : GM.line(dark), lineWidth: 1)
+                )
+                .shadow(color: mine ? GM.heroGlow(dark).opacity(0.55) : GM.cardShadow(dark), radius: 7, x: 0, y: 3)
+                if !mine { Spacer(minLength: 48) }
             }
-            .padding(.vertical, 2)
+            .padding(.top, tail ? 1 : 0)
+            .padding(.bottom, tail ? 5 : 2)
+            .opacity(popActive ? 1 : 0)
+            .scaleEffect(popActive ? 1 : 0.86, anchor: mine ? .bottomTrailing : .bottomLeading)
+            .offset(y: popActive ? 0 : 18)
+            .onAppear {
+                if animateEntrance && !appeared {
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.72)) {
+                        appeared = true
+                    }
+                }
+            }
         }
     }
 }
 
-private struct ChatFrameView<MenuContent: View>: View {
+private struct RoundChatIconBtn: View {
     @Environment(\.colorScheme) private var scheme
-    let title: String
-    let sub: String
-    let avatarName: String
-    let avatarUrl: String?
-    let onBack: () -> Void
-    let notice: String?
-    @ObservedObject var st: ChatState
-    @ObservedObject var vm: AppViewModel
-    let inputEnabled: Bool
-    let hint: String
-    let onSend: (String) -> Void
-    let onImage: (Data) -> Void
-    let menuContent: MenuContent
-
-    @State private var inputText: String = ""
-    @State private var pickedPhoto: PhotosPickerItem? = nil
-
-    init(
-        title: String,
-        sub: String,
-        avatarName: String,
-        avatarUrl: String?,
-        onBack: @escaping () -> Void,
-        notice: String?,
-        st: ChatState,
-        vm: AppViewModel,
-        inputEnabled: Bool,
-        hint: String,
-        onSend: @escaping (String) -> Void,
-        onImage: @escaping (Data) -> Void,
-        @ViewBuilder menuContent: () -> MenuContent
-    ) {
-        self.title = title
-        self.sub = sub
-        self.avatarName = avatarName
-        self.avatarUrl = avatarUrl
-        self.onBack = onBack
-        self.notice = notice
-        self.st = st
-        self.vm = vm
-        self.inputEnabled = inputEnabled
-        self.hint = hint
-        self.onSend = onSend
-        self.onImage = onImage
-        self.menuContent = menuContent()
-    }
+    let systemName: String
+    let enabled: Bool
+    let action: () -> Void
 
     var body: some View {
         let dark = scheme == .dark
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(enabled ? GM.tileBlue(dark).bg : GM.line(dark))
+                Image(systemName: systemName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(enabled ? GM.tileBlue(dark).fg : GM.mute(dark))
+            }
+            .frame(width: 46, height: 46)
+        }
+        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+        .disabled(!enabled)
+    }
+}
+
+private struct RecordingBarView: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var recorder: VoiceRecorder
+    let onCancel: () -> Void
+    let onSend: () -> Void
+    @State private var dotPulse: Bool = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        let barColor = GM.brand(dark)
+        HStack(spacing: 8) {
+            Button(action: {
+                GMHaptic.light()
+                onCancel()
+            }) {
+                ZStack {
+                    Circle().fill(GM.tileRose(dark).bg)
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(GM.rose(dark))
+                }
+                .frame(width: 46, height: 46)
+            }
+            .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
+
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(GM.rose(dark))
+                    .frame(width: 10, height: 10)
+                    .opacity(dotPulse ? 1.0 : 0.25)
+                    .onAppear {
+                        withAnimation(.linear(duration: 0.65).repeatForever(autoreverses: true)) {
+                            dotPulse = true
+                        }
+                    }
+
+                Text(fmtChatMs(recorder.elapsedMs))
+                    .font(GMFontLoader.shared.font(14, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundColor(GM.ink(dark))
+
+                Canvas { ctx, size in
+                    let n = 34
+                    let gap: CGFloat = 3
+                    let w = max(1.5, (size.width - gap * CGFloat(n - 1)) / CGFloat(n))
+                    let data = Array(recorder.levels.suffix(n))
+                    for k in 0..<n {
+                        let idx = k - (n - data.count)
+                        let lv = idx >= 0 ? data[idx] : 0
+                        let amp = CGFloat(0.12 + 0.88 * sqrt(Double(max(0, lv))))
+                        let h = min(size.height, size.height * amp)
+                        let rect = CGRect(
+                            x: CGFloat(k) * (w + gap),
+                            y: (size.height - h) / 2,
+                            width: w,
+                            height: h
+                        )
+                        ctx.fill(
+                            Path(roundedRect: rect, cornerRadius: w / 2),
+                            with: .color(idx >= 0 ? barColor : barColor.opacity(0.25))
+                        )
+                    }
+                }
+                .frame(height: 28)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 46)
+            .background(chatFieldBg(dark))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(GM.line(dark), lineWidth: 1)
+            )
+
+            Button(action: {
+                GMHaptic.light()
+                onSend()
+            }) {
+                ZStack {
+                    Circle().fill(GM.grad)
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                .frame(width: 46, height: 46)
+                .shadow(color: GM.heroGlow(dark), radius: 8, x: 0, y: 4)
+            }
+            .buttonStyle(GMPressableStyle(scale: 0.88, haptic: false))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+}
+
+private struct ChatInputBarView: View {
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var vm: AppViewModel
+    let enabled: Bool
+    let hint: String
+    let onSend: (String) -> Void
+    let onImage: (Data) -> Void
+    let onVoice: (Data, Int) -> Void
+    let onTyping: () -> Void
+
+    @State private var inputText: String = ""
+    @State private var pickedPhoto: PhotosPickerItem? = nil
+    @StateObject private var recorder = VoiceRecorder()
+
+    var body: some View {
+        let dark = scheme == .dark
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = enabled && !trimmed.isEmpty
+
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(GM.ink(dark))
-                            .frame(width: 36, height: 36)
-                            .background(GM.bg(dark).opacity(0.7))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
-                    AvatarView(name: avatarName, url: avatarUrl, token: vm.authToken(), size: 40)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(GMFontLoader.shared.font(16, weight: .heavy))
-                            .foregroundColor(GM.ink(dark))
-                            .lineLimit(1)
-                        Text(sub)
-                            .font(GMFontLoader.shared.font(12))
-                            .foregroundColor(GM.mute(dark))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    menuContent
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
-            }
-            .background(GM.card(dark))
-
-            if let notice = notice, !notice.isEmpty {
-                NoticeView(text: notice, tile: GM.tileAmber(dark))
-                    .padding(12)
-                    .gmRise(0)
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(Array(st.msgs.enumerated()), id: \.offset) { idx, m in
-                            ChatBubbleView(vm: vm, m: m)
-                                .id(m.optInt64("id") != 0 ? Int(m.optInt64("id")) : idx)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            Rectangle().fill(GM.line(dark)).frame(height: 1)
+            if recorder.isRecording {
+                RecordingBarView(
+                    recorder: recorder,
+                    onCancel: { recorder.cancel() },
+                    onSend: {
+                        if let res = recorder.finish() {
+                            onVoice(res.0, res.1)
+                        } else {
+                            vm.showToast("Rekaman terlalu pendek.")
                         }
                     }
-                    .padding(12)
-                    .animation(.easeOut(duration: 0.22), value: st.msgs.count)
-                }
-                .onChange(of: st.msgs.count) { _ in
-                    if let last = st.msgs.last {
-                        let targetId = Int(last.optInt64("id"))
-                        withAnimation(.easeOut(duration: 0.28)) {
-                            proxy.scrollTo(targetId != 0 ? targetId : st.msgs.count - 1, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-
-            VStack(spacing: 0) {
-                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
-                HStack(spacing: 8) {
+                )
+                .transition(.opacity)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
                     PhotosPicker(selection: $pickedPhoto, matching: .images) {
-                        Image(systemName: "photo.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(inputEnabled ? GM.brand(dark) : GM.mute(dark))
-                            .frame(width: 38, height: 38)
+                        ZStack {
+                            Circle()
+                                .fill(enabled ? GM.tileBlue(dark).bg : GM.line(dark))
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(enabled ? GM.tileBlue(dark).fg : GM.mute(dark))
+                        }
+                        .frame(width: 46, height: 46)
                     }
-                    .disabled(!inputEnabled)
+                    .disabled(!enabled)
                     .onChange(of: pickedPhoto) { item in
                         guard let item = item else { return }
                         GMHaptic.light()
@@ -7093,45 +9248,383 @@ private struct ChatFrameView<MenuContent: View>: View {
 
                     TextField(hint, text: Binding(
                         get: { inputText },
-                        set: { inputText = String($0.prefix(1000)) }
-                    ))
-                    .disabled(!inputEnabled)
-                    .font(GMFontLoader.shared.font(14))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(GM.bg(dark))
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        set: { val in
+                            let clipped = String(val.prefix(1000))
+                            inputText = clipped
+                            if !clipped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                onTyping()
+                            }
+                        }
+                    ), axis: .vertical)
+                    .lineLimit(1...5)
+                    .disabled(!enabled)
+                    .font(GMFontLoader.shared.font(15))
+                    .foregroundColor(GM.ink(dark))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: 46)
+                    .background(chatFieldBg(dark))
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .stroke(GM.line(dark), lineWidth: 1)
                     )
 
-                    let canSend = inputEnabled && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Button(action: {
-                        guard canSend else { return }
-                        let msg = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        inputText = ""
-                        onSend(msg)
-                    }) {
-                        ZStack {
-                            Circle().fill(canSend ? AnyShapeStyle(GM.grad) : AnyShapeStyle(GM.line(dark)))
-                            Image(systemName: "paperplane.fill")
-                                .font(.system(size: 17, weight: .bold))
-                                .foregroundColor(.white)
+                    if canSend {
+                        Button(action: {
+                            let msg = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !msg.isEmpty else { return }
+                            inputText = ""
+                            onSend(msg)
+                        }) {
+                            ZStack {
+                                Circle().fill(GM.grad)
+                                Image(systemName: "paperplane.fill")
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            .frame(width: 46, height: 46)
+                            .shadow(color: GM.heroGlow(dark), radius: 8, x: 0, y: 4)
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.88, haptic: true))
+                        .transition(.scale.combined(with: .opacity))
+                    } else {
+                        Button(action: {
+                            guard enabled else { return }
+                            GMHaptic.light()
+                            recorder.requestAndStart(
+                                onAutoMax: {
+                                    if let res = recorder.finish() {
+                                        onVoice(res.0, res.1)
+                                    }
+                                },
+                                onDenied: {
+                                    vm.showToast("Izin mikrofon dibutuhkan untuk mengirim pesan suara.")
+                                },
+                                onFail: {
+                                    vm.showToast("Mikrofon tidak bisa dipakai saat ini.")
+                                }
+                            )
+                        }) {
+                            ZStack {
+                                Circle().fill(enabled ? AnyShapeStyle(GM.grad) : AnyShapeStyle(GM.line(dark)))
+                                Image(systemName: "mic.fill")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundColor(enabled ? .white : GM.mute(dark))
+                            }
+                            .frame(width: 46, height: 46)
+                            .shadow(color: enabled ? GM.heroGlow(dark) : Color.clear, radius: 8, x: 0, y: 4)
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.88, haptic: false))
+                        .disabled(!enabled)
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+                .animation(.easeInOut(duration: 0.18), value: canSend)
+            }
+        }
+        .background(GM.card(dark))
+        .animation(.easeInOut(duration: 0.2), value: recorder.isRecording)
+        .onChange(of: enabled) { isEn in
+            if !isEn && recorder.isRecording {
+                recorder.cancel()
+            }
+        }
+        .onDisappear {
+            recorder.cancel()
+        }
+    }
+}
+
+private struct ChatFrameView<MenuContent: View, MaintContent: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let sub: String
+    let subTyping: Bool
+    let online: Bool
+    let avatarName: String
+    let avatarUrl: String?
+    let onBack: () -> Void
+    let notice: String?
+    let emptyTitle: String
+    let emptyText: String
+    @ObservedObject var st: ChatState
+    @ObservedObject var vm: AppViewModel
+    let inputEnabled: Bool
+    let hint: String
+    let typing: Bool
+    let readUpto: Int64
+    let onSend: (String) -> Void
+    let onImage: (Data) -> Void
+    let onVoice: (Data, Int) -> Void
+    let onTyping: () -> Void
+    let showMaint: Bool
+    let menuContent: MenuContent
+    let maintContent: MaintContent
+
+    @State private var baseline: Int64 = -1
+    @State private var animatedIds: Set<Int64> = []
+    @State private var nearBottom: Bool = true
+    @State private var firstScroll: Bool = true
+    @State private var previewUrl: String? = nil
+
+    init(
+        title: String,
+        sub: String,
+        subTyping: Bool = false,
+        online: Bool = false,
+        avatarName: String,
+        avatarUrl: String?,
+        onBack: @escaping () -> Void,
+        notice: String?,
+        emptyTitle: String = "Halo! Ada yang bisa kami bantu?",
+        emptyText: String = "Tulis pesan atau kirim pesan suara untuk memulai chat dengan tim kami.",
+        st: ChatState,
+        vm: AppViewModel,
+        inputEnabled: Bool,
+        hint: String,
+        typing: Bool = false,
+        readUpto: Int64 = 0,
+        onSend: @escaping (String) -> Void,
+        onImage: @escaping (Data) -> Void,
+        onVoice: @escaping (Data, Int) -> Void,
+        onTyping: @escaping () -> Void,
+        showMaint: Bool = false,
+        @ViewBuilder menuContent: () -> MenuContent,
+        @ViewBuilder maintContent: () -> MaintContent
+    ) {
+        self.title = title
+        self.sub = sub
+        self.subTyping = subTyping
+        self.online = online
+        self.avatarName = avatarName
+        self.avatarUrl = avatarUrl
+        self.onBack = onBack
+        self.notice = notice
+        self.emptyTitle = emptyTitle
+        self.emptyText = emptyText
+        self.st = st
+        self.vm = vm
+        self.inputEnabled = inputEnabled
+        self.hint = hint
+        self.typing = typing
+        self.readUpto = readUpto
+        self.onSend = onSend
+        self.onImage = onImage
+        self.onVoice = onVoice
+        self.onTyping = onTyping
+        self.showMaint = showMaint
+        self.menuContent = menuContent()
+        self.maintContent = maintContent()
+    }
+
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button(action: onBack) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(GM.ink(dark))
+                                .frame(width: 36, height: 36)
+                                .background(GM.bg(dark).opacity(0.75))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+
+                        ZStack(alignment: .bottomTrailing) {
+                            AvatarView(name: avatarName, url: avatarUrl, token: vm.authToken(), size: 44)
+                            if online {
+                                Circle()
+                                    .fill(GM.green(dark))
+                                    .frame(width: 11, height: 11)
+                                    .padding(2)
+                                    .background(GM.card(dark))
+                                    .clipShape(Circle())
+                            }
                         }
                         .frame(width: 44, height: 44)
-                        .shadow(color: canSend ? GM.heroGlow(dark) : Color.clear, radius: 8, x: 0, y: 4)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(title)
+                                .font(GMFontLoader.shared.font(16, weight: .heavy))
+                                .foregroundColor(GM.ink(dark))
+                                .lineLimit(1)
+                            Text(sub)
+                                .font(GMFontLoader.shared.font(12, weight: subTyping ? .semibold : .regular))
+                                .foregroundColor(subTyping ? GM.brand(dark) : GM.mute(dark))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        menuContent
                     }
-                    .buttonStyle(GMPressableStyle(scale: 0.88, haptic: true))
-                    .disabled(!canSend)
-                    .animation(.easeInOut(duration: 0.18), value: canSend)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+
+                    LinearGradient(
+                        colors: [
+                            GM.brand(dark).opacity(0),
+                            GM.brand(dark).opacity(0.55),
+                            Lux.gold(dark).opacity(0.75),
+                            GM.tileViolet(dark).fg.opacity(0.55),
+                            GM.tileViolet(dark).fg.opacity(0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 2)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .background(GM.card(dark))
+
+                if showMaint {
+                    ScrollView {
+                        VStack {
+                            Spacer(minLength: 24)
+                            maintContent
+                            Spacer(minLength: 24)
+                        }
+                        .padding(14)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    if let notice = notice, !notice.isEmpty {
+                        NoticeView(text: notice, tile: GM.tileAmber(dark))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    }
+                    if vm.chatUploading {
+                        TopProgressView(dark: dark)
+                    }
+
+                    ScrollViewReader { proxy in
+                        ZStack(alignment: .bottomTrailing) {
+                            if st.msgs.isEmpty && st.error == nil {
+                                EmptyChatView(title: emptyTitle, text: emptyText)
+                            }
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    let msgs = st.msgs
+                                    ForEach(Array(msgs.enumerated()), id: \.offset) { idx, m in
+                                        let prev: JObj? = idx > 0 ? msgs[idx - 1] : nil
+                                        let next: JObj? = (idx + 1 < msgs.count) ? msgs[idx + 1] : nil
+                                        let d = m.optString("d")
+                                        let id = m.optInt64("id")
+                                        let shouldPop = (baseline >= 0 && id > baseline && !animatedIds.contains(id))
+                                        let grouped = next != nil && chatSameSender(m, next!)
+
+                                        VStack(spacing: 0) {
+                                            if !d.isEmpty && (prev == nil || prev?.optString("d") != d) {
+                                                DayChipView(label: chatDayLabel(d))
+                                            }
+                                            ChatBubbleView(
+                                                vm: vm,
+                                                m: m,
+                                                showAvatar: !grouped,
+                                                tail: !grouped,
+                                                readUpto: readUpto,
+                                                animateEntrance: shouldPop
+                                            ) { url in
+                                                previewUrl = url
+                                            }
+                                        }
+                                        .onAppear {
+                                            if shouldPop { animatedIds.insert(id) }
+                                        }
+                                    }
+                                    if typing {
+                                        TypingBubbleView()
+                                            .id("chat_typing")
+                                    }
+                                    Color.clear
+                                        .frame(height: 2)
+                                        .id("chat_bottom")
+                                        .onAppear { nearBottom = true }
+                                        .onDisappear { nearBottom = false }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                            }
+                            .onAppear {
+                                if st.raw != nil && baseline < 0 {
+                                    baseline = st.msgs.map { $0.optInt64("id") }.max() ?? 0
+                                }
+                            }
+                            .onChange(of: st.raw != nil) { hasRaw in
+                                if hasRaw && baseline < 0 {
+                                    baseline = st.msgs.map { $0.optInt64("id") }.max() ?? 0
+                                }
+                            }
+                            .onChange(of: st.msgs.count) { count in
+                                guard count > 0 else { return }
+                                let mineLast = st.msgs.last?.optString("who") == "me"
+                                if firstScroll {
+                                    firstScroll = false
+                                    proxy.scrollTo("chat_bottom", anchor: .bottom)
+                                } else if nearBottom || mineLast {
+                                    withAnimation(.easeOut(duration: 0.28)) {
+                                        proxy.scrollTo("chat_bottom", anchor: .bottom)
+                                    }
+                                }
+                            }
+                            .onChange(of: typing) { isTyp in
+                                if isTyp && nearBottom {
+                                    withAnimation(.easeOut(duration: 0.24)) {
+                                        proxy.scrollTo("chat_bottom", anchor: .bottom)
+                                    }
+                                }
+                            }
+
+                            if !nearBottom && !st.msgs.isEmpty {
+                                Button(action: {
+                                    GMHaptic.light()
+                                    withAnimation(.easeOut(duration: 0.28)) {
+                                        proxy.scrollTo("chat_bottom", anchor: .bottom)
+                                    }
+                                }) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(GM.card(dark))
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundColor(GM.brand(dark))
+                                    }
+                                    .frame(width: 42, height: 42)
+                                    .overlay(Circle().stroke(GM.line(dark), lineWidth: 1))
+                                    .shadow(color: GM.cardShadow(dark), radius: 8, x: 0, y: 3)
+                                }
+                                .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
+                                .padding(14)
+                                .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+
+                    ChatInputBarView(
+                        vm: vm,
+                        enabled: inputEnabled,
+                        hint: hint,
+                        onSend: onSend,
+                        onImage: onImage,
+                        onVoice: onVoice,
+                        onTyping: onTyping
+                    )
+                }
             }
-            .background(GM.card(dark))
+            .background(GM.bg(dark).ignoresSafeArea())
+
+            if let u = previewUrl {
+                ChatImagePreviewOverlay(vm: vm, url: u) {
+                    previewUrl = nil
+                }
+                .transition(.opacity)
+                .zIndex(50)
+            }
         }
-        .background(GM.bg(dark).ignoresSafeArea())
     }
 }
 
@@ -7148,35 +9641,47 @@ struct MemberChatScreen: View {
         let status = info?.optString("status") ?? ""
         let raw = st.raw
         let maint = raw?.optBool("maint") == true
+        let mInfo = raw?.optObj("maint_info")
+        let typing = status == "active" && (info?.optBool("typing") == true)
         let sub: String = {
             if st.error != nil { return "Tidak tersedia" }
             if status == "waiting" { return "Antrean ke-\(info?.optInt("position") ?? 0) · estimasi \(info?.optInt("est_min") ?? 0) menit" }
             if status == "active" {
-                return (info?.optBool("typing") == true) ? "sedang mengetik…" : "Terhubung dengan \(info?.optString("staff_name") ?? "")"
+                return typing ? "sedang mengetik…" : "Terhubung dengan \(info?.optString("staff_name") ?? "")"
             }
             let online = raw?.optInt("online") ?? 0
             return online > 0 ? "\(online) staf online" : "Tim support"
         }()
         let greeting = raw?.optString("greeting") ?? ""
+        let online = status == "active" || (raw?.optInt("online") ?? 0) > 0
         let notice: String? = st.error ?? (maint
             ? "Live chat sedang maintenance. Coba lagi nanti."
-            : ((status.isEmpty || status == "closed")
-                ? (greeting.isEmpty ? "Tulis pesan untuk memulai chat dengan tim kami." : greeting)
+            : (status == "waiting"
+                ? "Kamu dalam antrean. Boleh kirim pesan, foto, atau pesan suara sambil menunggu; tim kami akan membalas segera."
                 : nil))
 
         ChatFrameView(
             title: status == "active" ? (info?.optString("staff_name") ?? "Live Chat") : "Live Chat Support",
             sub: sub,
+            subTyping: typing,
+            online: online,
             avatarName: info?.optString("staff_name") ?? "S",
             avatarUrl: siteUrl(info?.optString("staff_av")),
             onBack: onBack,
             notice: notice,
+            emptyTitle: "Halo! Ada yang bisa kami bantu?",
+            emptyText: greeting.isEmpty ? "Tulis pesan atau kirim pesan suara untuk memulai chat dengan tim kami." : greeting,
             st: st,
             vm: vm,
             inputEnabled: st.error == nil && !maint,
             hint: "Tulis pesan…",
+            typing: typing,
+            readUpto: info?.optInt64("read_upto") ?? 0,
             onSend: { vm.chatSend(staff: false, text: $0) },
-            onImage: { vm.chatImage(staff: false, imageData: $0) }
+            onImage: { vm.chatImage(staff: false, imageData: $0) },
+            onVoice: { data, dur in vm.chatVoice(staff: false, data: data, durSec: dur) },
+            onTyping: { vm.chatTyping(staff: false) },
+            showMaint: maint
         ) {
             if status == "active" || status == "waiting" {
                 Menu {
@@ -7187,6 +9692,21 @@ struct MemberChatScreen: View {
                         .foregroundColor(GM.ink(dark))
                         .frame(width: 36, height: 36)
                 }
+            }
+        } maintContent: {
+            if let mj = mInfo {
+                MaintPanelJsonView(j: mj)
+                    .gmRise(0)
+            } else {
+                MaintPanelView(
+                    title: "Live chat sedang maintenance",
+                    message: "Live chat sementara ditutup dan akan dibuka kembali segera.",
+                    untilTs: nil,
+                    nowTs: Int64(Date().timeIntervalSince1970),
+                    countdown: false,
+                    tag: "LIVE CHAT MAINTENANCE"
+                )
+                .gmRise(0)
             }
         }
         .task {
@@ -8238,9 +10758,10 @@ struct StaffRoomScreen: View {
         let myId = vm.home?.optObj("user")?.optInt("id") ?? -1
         let status = info?.optString("status") ?? ""
         let mine = info != nil && status == "active" && !(info?.isNull("staff_id") ?? true) && (info?.optInt("staff_id") == myId)
+        let typing = info?.optBool("typing") == true
         let sub: String = {
             if info == nil { return "Memuat…" }
-            if info?.optBool("typing") == true { return "sedang mengetik…" }
+            if typing { return "sedang mengetik…" }
             if status == "waiting" { return "Menunggu diambil · \(info?.optString("email") ?? "")" }
             return info?.optString("email") ?? ""
         }()
@@ -8251,16 +10772,25 @@ struct StaffRoomScreen: View {
         ChatFrameView(
             title: info?.optString("name") ?? "Chat",
             sub: sub,
+            subTyping: typing,
+            online: status == "active",
             avatarName: info?.optString("name") ?? "?",
             avatarUrl: siteUrl(info?.optString("av")),
             onBack: onBack,
             notice: notice,
+            emptyTitle: "Belum ada pesan",
+            emptyText: "Percakapan ini masih kosong. Ambil chat lalu balas dengan teks, foto, atau pesan suara.",
             st: st,
             vm: vm,
             inputEnabled: st.error == nil && mine,
             hint: mine ? "Balas pesan…" : "Ambil chat dulu untuk membalas",
+            typing: typing,
+            readUpto: info?.optInt64("read_upto") ?? 0,
             onSend: { vm.chatSend(staff: true, text: $0) },
-            onImage: { vm.chatImage(staff: true, imageData: $0) }
+            onImage: { vm.chatImage(staff: true, imageData: $0) },
+            onVoice: { data, dur in vm.chatVoice(staff: true, data: data, durSec: dur) },
+            onTyping: { vm.chatTyping(staff: true) },
+            showMaint: false
         ) {
             HStack(spacing: 4) {
                 if status == "waiting" {
@@ -8278,6 +10808,8 @@ struct StaffRoomScreen: View {
                         .frame(width: 36, height: 36)
                 }
             }
+        } maintContent: {
+            EmptyView()
         }
         .task(id: vm.staffThreadId) {
             vm.chatPoll(staff: true, open: true)

@@ -55,8 +55,8 @@ fi
 echo "SUKSES: .app bundle ditemukan di: ${APP_BUNDLE}"
 
 BUNDLE_ID="com.glitchmods.glitchmail"
-SHORT_VER="3.0"
-BUILD_VER="3"
+SHORT_VER="6.0"
+BUILD_VER="6"
 if [ -x /usr/libexec/PlistBuddy ] && [ -f "${APP_BUNDLE}/Info.plist" ]; then
     BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${APP_BUNDLE}/Info.plist" 2>/dev/null || echo "${BUNDLE_ID}")
     SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${APP_BUNDLE}/Info.plist" 2>/dev/null || echo "${SHORT_VER}")
