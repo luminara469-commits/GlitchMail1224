@@ -13,8 +13,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // Naikkan versionCode tiap rilis baru. Angka ini yang dibandingkan dengan "Versi minimum" di panel Owner.
-        versionCode = 4
-        versionName = "4.0"
+        versionCode = 6
+        versionName = "6.0"
     }
 
     buildTypes {

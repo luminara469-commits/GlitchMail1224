@@ -111,7 +111,7 @@ private fun Messages(vm: AppViewModel) {
 }
 
 @Composable
-private fun GoogleButton(vm: AppViewModel, label: String) {
+private fun GoogleButton(vm: AppViewModel, label: String, ref: String = "") {
     if (vm.googleClientId == null) return
     val ctx = LocalContext.current
     var host: Context = ctx
@@ -125,7 +125,7 @@ private fun GoogleButton(vm: AppViewModel, label: String) {
     }
     Spacer(Modifier.height(14.dp))
     OutlinedButton(
-        onClick = { activity?.let { vm.loginWithGoogle(it) } }, enabled = !vm.loginBusy,
+        onClick = { activity?.let { vm.loginWithGoogle(it, ref) } }, enabled = !vm.loginBusy,
         modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, GM.Line),
     ) {
         Box(Modifier.size(24.dp).clip(CircleShape).background(GM.Card), contentAlignment = Alignment.Center) {
@@ -156,7 +156,9 @@ fun RegisterScreen(vm: AppViewModel) {
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var pass by rememberSaveable { mutableStateOf("") }
-    var ref by rememberSaveable { mutableStateOf("") }
+    var ref by rememberSaveable { mutableStateOf(vm.pendingRef.orEmpty()) }
+    // Link undangan dibuka saat layar Daftar sudah tampil: isi kolom otomatis.
+    LaunchedEffect(vm.pendingRef) { vm.pendingRef?.let { ref = it } }
     AuthShell("Buat akun panel", "Daftar gratis dan mulai setor dalam hitungan menit.") {
         GField(name, { name = it }, "Nama", icon = Icons.Filled.Person)
         Spacer(Modifier.height(12.dp))
@@ -165,11 +167,15 @@ fun RegisterScreen(vm: AppViewModel) {
         PassField(pass, { pass = it }, "Password panel (min. 8 karakter)")
         Spacer(Modifier.height(12.dp))
         GField(ref, { ref = it.filter { c -> c.isLetterOrDigit() }.take(12) }, "Kode referral (opsional)", icon = Icons.Filled.CardGiftcard)
+        if (vm.pendingRef != null && vm.pendingRef == ref) {
+            Spacer(Modifier.height(6.dp))
+            Text("Kode dari link undangan sudah terisi otomatis.", color = GM.Mute, fontSize = 12.sp)
+        }
         Messages(vm)
         Spacer(Modifier.height(16.dp))
         val ok = name.isNotBlank() && email.isNotBlank() && pass.length >= 8
         GButton(if (vm.loginBusy) "Memproses..." else "Daftar", enabled = !vm.loginBusy && ok) { vm.register(name, email, pass, ref) }
-        GoogleButton(vm, "Daftar dengan Google")
+        GoogleButton(vm, "Daftar dengan Google", ref)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { vm.setAuthMode(AuthMode.Login) }, modifier = Modifier.fillMaxWidth()) { Text("Sudah punya akun? Masuk") }
     }

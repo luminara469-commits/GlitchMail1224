@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
             GlitchTheme(vm.fontFamily, dark) { AppRoot(vm) }
         }
         handleGoogleLink(intent)
+        handleReferralLink(intent)
         handlePushIntent(intent)
     }
 
@@ -38,7 +39,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleGoogleLink(intent)
+        handleReferralLink(intent)
         handlePushIntent(intent)
+    }
+
+    /** Link undangan referal aplikasi: glitchmail://ref?code=KODE atau https://.../r.php?c=KODE -> kode terisi di layar Daftar. */
+    private fun handleReferralLink(i: Intent?) {
+        val d = i?.data ?: return
+        val code = when {
+            d.scheme == "glitchmail" && d.host == "ref" -> d.getQueryParameter("code")
+            d.scheme == "https" && (d.path ?: "").endsWith("/r.php") -> d.getQueryParameter("c")
+            else -> return
+        }
+        vm.onReferralLink(code)
+        i.data = null
     }
 
     /** Ketuk notifikasi: server menyertakan "url" (mis. history.php, withdrawals.php) -> buka halaman yang sesuai. */

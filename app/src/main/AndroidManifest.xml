@@ -28,6 +28,21 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="glitchmail" android:host="google" />
             </intent-filter>
+            <!-- Link referal aplikasi: glitchmail://ref?code=KODE (dibuka dari halaman r.php) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="glitchmail" android:host="ref" />
+            </intent-filter>
+            <!-- Link https referal aplikasi: https://glitchmods.com/Setoremail/r.php?c=KODE.
+                 Langsung membuka aplikasi bila assetlinks.json terpasang (lihat CATATAN); bila tidak, halaman r.php tetap menjadi jembatan. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="glitchmods.com" android:pathPrefix="/Setoremail/r.php" />
+            </intent-filter>
         </activity>
 
         <service

@@ -298,7 +298,7 @@ fun ProfileScreen(vm: AppViewModel) {
         if (uri != null) vm.upload("staff.php", "avatar", emptyMap(), "avatar", uri, successTitle = "Foto profil diperbarui")
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().luxAmbient().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (h == null) {

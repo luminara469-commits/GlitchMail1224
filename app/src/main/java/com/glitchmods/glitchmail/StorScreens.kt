@@ -55,7 +55,7 @@ fun StorScreen(vm: AppViewModel) {
     var hide by rememberSaveable { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().luxAmbient().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.rise(0)) { Hero(Icons.Filled.Send, "Stor Gmail", "Kirim pengajuan, tunggu di-ACC, saldo langsung bertambah.", GM.TileBlue) }
@@ -68,7 +68,10 @@ fun StorScreen(vm: AppViewModel) {
             val blocked = d.str("blocked")
             val locked = emergency != null || mt != null || blocked != null
             if (emergency != null) Box(Modifier.rise(1)) { Notice(emergency, GM.TileRose, Icons.Filled.Warning) }
-            if (mt != null) Box(Modifier.rise(1)) { Notice(mt.optString("title") + ". " + mt.optString("message") + " Saldo dan penarikan tetap bisa dipakai.", GM.TileAmber, Icons.Filled.Build) }
+            if (mt != null) {
+                Box(Modifier.rise(1)) { MaintPanelJson(mt) }
+                Box(Modifier.rise(1)) { Notice("Saldo dan penarikan tetap bisa dipakai selama maintenance.", GM.TileAmber, Icons.Filled.Build) }
+            }
             if (blocked != null) Box(Modifier.rise(1)) { Notice("Batas setoran tercapai. $blocked", GM.TileRose, Icons.Filled.Lock) }
 
             QuotaCard(d.optJSONArray("quota").objs())
@@ -182,7 +185,7 @@ fun StorBulkScreen(vm: AppViewModel, onBack: () -> Unit) {
     val report = vm.bulkReport
     SubScaffold("Setor Massal", onBack) {
         Box(Modifier.rise(0)) { Hero(Icons.Filled.Layers, "Setor Massal", "Tempel banyak email sekaligus, satu baris satu akun.", GM.TileBlue) }
-        if (mt != null) Notice(mt.optString("title") + ". " + mt.optString("message"), GM.TileAmber, Icons.Filled.Build)
+        if (mt != null) MaintPanelJson(mt)
         if (report != null) {
             val ok = report.optJSONArray("ok_list").strs()
             val bad = report.optJSONArray("bad_list").objs()

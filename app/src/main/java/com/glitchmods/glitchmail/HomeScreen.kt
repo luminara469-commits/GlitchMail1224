@@ -3,6 +3,19 @@ package com.glitchmods.glitchmail
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,7 +83,7 @@ import org.json.JSONObject
 fun HomeScreen(vm: AppViewModel) {
     val h = vm.home
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().luxAmbient().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (h == null) {
@@ -103,14 +116,22 @@ fun HomeScreen(vm: AppViewModel) {
                 GCard(Modifier.rise(3)) {
                     val count = lv.optInt("count")
                     val nextAt = if (lv.isNull("next_at")) 0 else lv.optInt("next_at")
-                    Text("Level ${lv.optString("name")}", fontWeight = FontWeight.ExtraBold, color = GM.Brand, fontSize = 16.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(26.dp).clip(CircleShape).background(Lux.GoldDiag).border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(15.dp)) }
+                        Spacer(Modifier.width(9.dp))
+                        Text("Level ${lv.optString("name")}", fontWeight = FontWeight.ExtraBold, color = Lux.GoldDeep, fontSize = 17.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         "$count setoran disetujui" + if (lv.optInt("pct") > 0) " · harga +${lv.optInt("pct")}%" else "",
                         color = GM.Mute, fontSize = 13.sp,
                     )
                     if (nextAt > 0 && !lv.isNull("next_name")) {
                         Spacer(Modifier.height(10.dp))
-                        AnimBar(count.toFloat() / nextAt)
+                        AnimBar(count.toFloat() / nextAt, brush = Lux.GoldBrush)
                         Spacer(Modifier.height(6.dp))
                         Text("${(nextAt - count).coerceAtLeast(0)} setoran lagi menuju ${lv.optString("next_name")}", color = GM.Mute, fontSize = 12.sp)
                     }
@@ -159,13 +180,15 @@ class MenuItem(val icon: ImageVector, val tile: Pair<Color, Color>, val label: S
 
 @Composable
 fun MenuGrid(items: List<MenuItem>, perRow: Int = 4) {
+    var idx = 0
     items.chunked(perRow).forEach { row ->
-        Row(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
             row.forEach { m ->
-                Column(Modifier.weight(1f).pressable(m.onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Tile(m.icon, m.tile)
-                    Spacer(Modifier.height(6.dp))
-                    Text(m.label, fontSize = 11.sp, color = GM.Ink2, textAlign = TextAlign.Center, maxLines = 1)
+                val i = idx++
+                Column(Modifier.weight(1f).cascade(i).luxPress(m.onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Tile(m.icon, m.tile, 56.dp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(m.label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = GM.Ink2, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
@@ -182,7 +205,7 @@ fun InfoRow(icon: ImageVector, c: Pair<Color, Color>, text: String) {
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Banners(items: List<JSONObject>) {
     if (items.isEmpty()) return
@@ -199,7 +222,7 @@ private fun Banners(items: List<JSONObject>) {
     Column(Modifier.rise(1)) {
         HorizontalPager(state = pager, pageSpacing = 12.dp) { page ->
             val x = items[page]
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(GM.Grad).padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(GM.Grad).auroraSheen().border(1.dp, Brush.linearGradient(listOf(Lux.Gold.copy(alpha = 0.8f), Color.White.copy(alpha = 0.10f), Lux.Gold.copy(alpha = 0.5f))), RoundedCornerShape(24.dp)).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(GM.Card.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Campaign, null, tint = Color.White)
@@ -241,29 +264,70 @@ private fun BalanceCard(vm: AppViewModel, h: JSONObject) {
     var hide by rememberSaveable { mutableStateOf(false) }
     val shown = countUp(h.optLong("balance"))
     val name = h.optJSONObject("user")?.optString("name") ?: ""
+    val shape = RoundedCornerShape(28.dp)
+    val tr = rememberInfiniteTransition(label = "bcsweep")
+    val bp by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "bcp")
     Column(
-        Modifier.rise(2).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(GM.Grad)
+        Modifier.rise(2).fillMaxWidth()
+            .shadow(20.dp, shape, ambientColor = Color(0xFF1B3BB8).copy(alpha = 0.55f), spotColor = Color(0xFF3B2FD0).copy(alpha = 0.65f))
+            .clip(shape)
+            .background(Brush.linearGradient(Lux.Night, start = Offset.Zero, end = Offset(900f, 1100f)))
+            .auroraSheen(a = Color(0xFF7FB2FF).copy(alpha = 0.22f), b = Color(0xFFB794F6).copy(alpha = 0.30f))
             .drawBehind {
-                drawCircle(Color.White.copy(alpha = 0.10f), radius = 130.dp.toPx(), center = Offset(size.width, 0f))
-                drawCircle(Color.White.copy(alpha = 0.08f), radius = 90.dp.toPx(), center = Offset(0f, size.height))
+                val c = Offset(size.width * 0.92f, size.height * 0.16f)
+                for (i in 1..4) {
+                    drawCircle(Color.White.copy(alpha = 0.07f), radius = 46.dp.toPx() * i, center = c, style = Stroke(1.dp.toPx()))
+                }
+                val x = (-0.4f + bp * 1.8f) * size.width
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color(0xFFF6D06F).copy(alpha = 0.16f), Color.Transparent),
+                        start = Offset(x, 0f), end = Offset(x + size.width * 0.3f, size.height),
+                    )
+                )
             }
-            .padding(16.dp)
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(Color(0xFFF6D06F).copy(alpha = 0.85f), Color.White.copy(alpha = 0.08f), Color(0xFFF6D06F).copy(alpha = 0.55f))),
+                shape,
+            )
+            .padding(18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Halo, ${name.ifBlank { "..." }}", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = { vm.refreshHome() }) { Icon(Icons.Filled.Refresh, "Muat ulang", tint = Color.White) }
-        }
-        Text("Saldo tersedia", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (hide) "Rp ••••••" else rp(shown), color = Color.White, fontSize = 32.sp,
-                fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
+            // chip emas ala kartu premium
+            Box(
+                Modifier.size(34.dp, 26.dp).clip(RoundedCornerShape(7.dp)).background(Lux.GoldDiag)
+                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(7.dp))
+                    .drawBehind {
+                        val c = Color(0xFF8A5A00).copy(alpha = 0.45f)
+                        val st = 1.dp.toPx()
+                        drawLine(c, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), st)
+                        drawLine(c, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), st)
+                        drawLine(c, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), st)
+                    },
             )
-            IconButton(onClick = { hide = !hide }) {
-                Icon(if (hide) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "Sembunyikan saldo", tint = Color.White)
-            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "GLITCH MAIL", color = Color(0xFFF6D06F), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 2.sp, modifier = Modifier.weight(1f),
+            )
+            GlassIconButton(Icons.Filled.Refresh, "Muat ulang") { vm.refreshHome() }
+            Spacer(Modifier.width(8.dp))
+            GlassIconButton(if (hide) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, "Sembunyikan saldo") { hide = !hide }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("SALDO TERSEDIA", color = Color.White.copy(alpha = 0.70f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.6.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            if (hide) "Rp \u2022\u2022\u2022\u2022\u2022\u2022" else rp(shown), color = Color.White, fontSize = 34.sp,
+            fontWeight = FontWeight.ExtraBold, maxLines = 1,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            name.ifBlank { "..." }.uppercase(), color = Color(0xFFF6D06F).copy(alpha = 0.95f), fontSize = 12.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             QuickAction(Icons.Filled.Send, "Stor Gmail") { vm.selectTab(2) }
             QuickAction(Icons.Filled.Payments, "Tarik Saldo") { vm.selectTab(3) }
@@ -275,11 +339,18 @@ private fun BalanceCard(vm: AppViewModel, h: JSONObject) {
 
 @Composable
 private fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(Modifier.width(72.dp).pressable(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(50.dp).clip(RoundedCornerShape(17.dp)).background(GM.Card.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White)
+    val qs = RoundedCornerShape(18.dp)
+    Column(Modifier.width(72.dp).luxPress(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(54.dp).clip(qs)
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))))
+                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.60f), Color.White.copy(alpha = 0.08f))), qs)
+                .shineOnce(700L, 1000),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(25.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Spacer(Modifier.height(7.dp))
+        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }

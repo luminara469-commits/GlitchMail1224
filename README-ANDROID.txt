@@ -94,3 +94,9 @@ LAYAR MASUK (v3.2.0) — sama seperti website, semua di dalam aplikasi lewat API
   (+ kode referral opsional, + verifikasi email 6 digit bila diaktifkan di website), Lupa password (kode 6 digit ke email).
   Endpoint baru di website: api/register.php, api/register_verify.php, api/forgot.php (sudah ada di ZIP website).
   Email dikirim lewat pengaturan email/SMTP website yang sama.
+
+[v3.5.0] Referral disamakan dengan website + animasi mewah. Lihat DISKUSI-08. Perlu unggah website v3.5.0 (hanya front-end).
+[v3.5.1] Popup referral berrobot setelah login (semua peran), sama dengan website. Lihat DISKUSI-09. Pasang website v3.5.1 juga (perbaikan badge menu).
+[v3.6.0] Tampilan premium/mewah. Lihat DISKUSI-10. Hanya tampilan, tidak perlu update website.
+[v3.6.1] Layar maintenance sama dengan website + hitung mundur. Lihat DISKUSI-11. Tidak perlu update website.
+[v3.6.2] Maintenance Live Chat dengan hitung mundur (perlu website v3.6.2: api/chat.php). Lihat DISKUSI-12.

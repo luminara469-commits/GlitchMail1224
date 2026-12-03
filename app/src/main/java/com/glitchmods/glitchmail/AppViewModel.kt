@@ -127,10 +127,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Halaman aktif di layar masuk + email yang sedang diproses (daftar/lupa password) + pesan info. */
-    private var _authMode by mutableStateOf(AuthMode.Login)
-    val authMode: AuthMode get() = _authMode
+    private val _authModeState = mutableStateOf(AuthMode.Login)
+    val authMode: AuthMode get() = _authModeState.value
     var authEmail by mutableStateOf("")
         private set
+
+    /** Kode referal dari link undangan aplikasi (glitchmail://ref?code=... atau .../r.php?c=...), menunggu dipakai di layar Daftar. */
+    var pendingRef by mutableStateOf(store.pendingRef)
+        private set
+
+    /** Link undangan dibuka: simpan kodenya lalu arahkan ke layar Daftar. Akun yang sudah login tidak memakai kode lagi. */
+    fun onReferralLink(raw: String?) {
+        val c = raw.orEmpty().filter { it.isLetterOrDigit() }.lowercase().take(12)
+        if (c.isEmpty()) return
+        if (store.token != null) {
+            dialog = DialogInfo("Kamu sudah punya akun", "Kode referal hanya berlaku untuk pendaftaran akun baru.", false)
+            return
+        }
+        store.pendingRef = c
+        pendingRef = c
+        loginError = null
+        authInfo = null
+        _authModeState.value = AuthMode.Register
+    }
+
+    private fun clearPendingRef() {
+        store.pendingRef = null
+        pendingRef = null
+    }
     var authInfo by mutableStateOf<String?>(null)
         private set
 
@@ -153,8 +177,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var dialog by mutableStateOf<DialogInfo?>(null)
         private set
-    private var _bulkReport by mutableStateOf<JSONObject?>(null)
-    val bulkReport: JSONObject? get() = _bulkReport
+    private val _bulkReportState = mutableStateOf<JSONObject?>(null)
+    val bulkReport: JSONObject? get() = _bulkReportState.value
 
     /* ---------- Panel staf/owner (halaman native dari JSON server) ---------- */
     val panelStack = mutableStateListOf<PanelRef>()
@@ -181,7 +205,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun authToken(): String? = store.token
     fun dismissDialog() { dialog = null }
-    fun setBulkReport(j: JSONObject?) { _bulkReport = j }
+    fun setBulkReport(j: JSONObject?) { _bulkReportState.value = j }
     fun showError(title: String, msg: String) { dialog = DialogInfo(title, msg, false) }
 
     init {
@@ -266,7 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         need2fa = false
         pendingGoogle = null
         dialog = null
-        _bulkReport = null
+        _bulkReportState.value = null
         loginError = message
         screen = Screen.Login
     }
@@ -304,7 +328,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Masuk dengan Google langsung di HP (pilih akun di jendela Google, tanpa browser).
      * Butuh OAuth client Android (package + SHA-1) di Google Cloud. Bila gagal karena itu, otomatis pindah ke login lewat browser.
      */
-    fun loginWithGoogle(activity: Activity) {
+    fun loginWithGoogle(activity: Activity, ref: String = "") {
+        googleRef = ref.filter { it.isLetterOrDigit() }.lowercase().take(12)
         val cid = googleClientId
         if (loginBusy) return
         if (cid.isNullOrBlank()) {
@@ -335,7 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun openGoogleInBrowser(activity: Activity) {
         try {
             androidx.browser.customtabs.CustomTabsIntent.Builder().build()
-                .launchUrl(activity, android.net.Uri.parse(Config.BASE_URL + "google_login.php?app=1"))
+                .launchUrl(activity, android.net.Uri.parse(Config.BASE_URL + "google_login.php?app=1&hw=" + store.deviceId + if (googleRef.isNotEmpty()) "&ref=" + googleRef else ""))
         } catch (e: Exception) {
             loginError = "Tidak bisa membuka browser: ${e.message ?: e.javaClass.simpleName}"
         }
@@ -371,14 +396,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pendingGoogleKind = "ticket"
 
+    /** Kode referal dari layar Daftar untuk pendaftaran baru lewat Google (jalur native dan jalur browser). */
+    private var googleRef = ""
+
     private suspend fun googleExchange(value: String, kind: String, code: String) {
         val body = JSONObject().put(kind, value).put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
         if (code.isNotBlank()) body.put("code", code.trim())
+        if (kind == "id_token" && googleRef.isNotEmpty()) body.put("ref", googleRef)
         when (val r = api.call("google_login.php", body, auth = false)) {
             is ApiResult.Ok -> {
                 store.token = r.json.getString("token")
                 need2fa = false
                 pendingGoogle = null
+                googleRef = ""
+                clearPendingRef()
                 enterApp()
             }
             is ApiResult.Maintenance -> screen = Screen.Maintenance(r.state)
@@ -398,7 +429,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- Daftar, verifikasi email, lupa password (API website) ---------- */
 
     fun setAuthMode(m: AuthMode) {
-        _authMode = m
+        _authModeState.value = m
         loginError = null
         authInfo = null
         need2fa = false
@@ -435,8 +466,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.token = r.json.getString("token")
         need2fa = false
         pendingGoogle = null
-        setAuthMode(AuthMode.Login)
+        _authModeState.value = AuthMode.Login
+        clearPendingRef()
         enterApp()
+        // Server menolak memasang kode referral (batas keamanan pendaftaran): beri tahu, akun tetap dibuat.
+        val note = r.json.optString("ref_note")
+        if (note.isNotBlank()) dialog = DialogInfo("Info referral", note, false)
     }
 
     fun register(name: String, email: String, password: String, ref: String) = authLaunch {
@@ -446,7 +481,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is ApiResult.Ok -> {
                 if (r.json.optBoolean("need_verify")) {
                     authEmail = email.trim().lowercase()
-                    _authMode = AuthMode.Verify
+                    _authModeState.value = AuthMode.Verify
                     authInfo = r.json.optString("message")
                 } else finishLogin(r)
             }
@@ -475,7 +510,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val r = api.call("forgot.php", body, auth = false)) {
             is ApiResult.Ok -> {
                 authEmail = email.trim().lowercase()
-                _authMode = AuthMode.ForgotReset
+                _authModeState.value = AuthMode.ForgotReset
                 authInfo = r.json.optString("message")
             }
             else -> authFail(r)
@@ -503,7 +538,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val body = JSONObject().put("email", authEmail).put("action", "reset").put("code", code.trim()).put("password", password)
             when (val r = api.call("forgot.php", body, auth = false)) {
                 is ApiResult.Ok -> {
-                    setAuthMode(AuthMode.Login)
+                    _authModeState.value = AuthMode.Login
                     authInfo = "Password berhasil diubah. Silakan masuk."
                 }
                 else -> authFail(r)
@@ -573,7 +608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Route.AutoWd -> load("autowd")
             Route.Verify -> load("verify_status")
             Route.Referral -> load("referral")
-            Route.StorBulk -> { _bulkReport = null; load("stor_info") }
+            Route.StorBulk -> { _bulkReportState.value = null; load("stor_info") }
             Route.MemberChat -> memberChat.reset()
             Route.Staff -> sload("overview")
             Route.StaffReview -> sload("review", "&status=pending")
@@ -615,11 +650,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             unread = ok.json.optInt("unread")
             if (isStaff && data["s_overview"] == null) sload("overview")
             val w = ok.json.optJSONObject("welcome")
-            if (!store.welcomeDone && !isStaff && w?.optBoolean("on") == true) {
+            // Sama dengan website: popup referral berrobot muncul sekali setelah login untuk SEMUA peran
+            // (member, reseller, admin, owner), selama Owner tidak mematikannya di Pengaturan.
+            if (!store.welcomeDone) {
                 store.welcomeDone = true
-                welcomeVisible = true
-            } else if (!store.welcomeDone && isStaff) {
-                store.welcomeDone = true
+                if (w?.optBoolean("on", true) != false) welcomeVisible = true
             }
         }
     }

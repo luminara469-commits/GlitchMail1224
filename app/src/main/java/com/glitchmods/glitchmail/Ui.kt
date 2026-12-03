@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -202,25 +204,18 @@ fun SkeletonList(count: Int = 3, height: Dp = 84.dp) {
 @Composable
 fun GCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().luxCard(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = GM.Card),
-        border = BorderStroke(1.dp, GM.Line),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(GM.Brand.copy(alpha = 0.30f), GM.Line, Lux.Gold.copy(alpha = 0.42f))),
+        ),
     ) { Column(Modifier.padding(16.dp), content = content) }
 }
 
 @Composable
-fun Tile(icon: ImageVector, c: Pair<Color, Color>, size: Dp = 46.dp) {
-    val pop = remember { Animatable(0.55f) }
-    LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 380f)) }
-    Box(
-        Modifier.size(size).graphicsLayer { scaleX = pop.value; scaleY = pop.value }
-            .clip(RoundedCornerShape(size / 3)).background(c.first),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, tint = c.second, modifier = Modifier.size(size * 0.5f))
-    }
-}
+fun Tile(icon: ImageVector, c: Pair<Color, Color>, size: Dp = 46.dp) = LuxTile(icon, c, size)
 
 /** Tombol utama: gradasi, kilau yang melintas, memantul saat ditekan, getar halus, dan spinner saat "Memproses...". */
 @Composable
@@ -301,7 +296,8 @@ fun GField(
 /** Pilihan dropdown (mis. bank / e-wallet): kotak berlabel, panah berputar, daftar menurun selebar kotak, centang di pilihan aktif. */
 @Composable
 fun GDropdown(
-    value: String, options: List<String>, label: String, modifier: Modifier = Modifier,
+    value: String, options: List<String>, label: String,
+    modifier: Modifier = Modifier,
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -364,9 +360,7 @@ fun StatusPill(status: String) {
 }
 
 @Composable
-fun SectionTitle(text: String) {
-    Text(text, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = GM.Ink)
-}
+fun SectionTitle(text: String) = LuxSectionTitle(text)
 
 @Composable
 fun Hero(icon: ImageVector, title: String, sub: String, tile: Pair<Color, Color>) {
@@ -421,8 +415,12 @@ fun SubScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnSc
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
-            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = GM.Ink)
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = GM.Ink, modifier = Modifier.revealTitle())
         }
+        Box(
+            Modifier.fillMaxWidth().height(2.dp)
+                .background(Brush.horizontalGradient(listOf(GM.Brand.copy(alpha = 0.0f), GM.Brand.copy(alpha = 0.55f), Lux.Gold.copy(alpha = 0.75f), GM.TileViolet.second.copy(alpha = 0.55f), GM.TileViolet.second.copy(alpha = 0.0f))))
+        )
         Column(
             Modifier.weight(1f).navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), content = content,

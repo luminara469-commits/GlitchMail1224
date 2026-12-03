@@ -1,5 +1,8 @@
 package com.glitchmods.glitchmail
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -90,7 +93,7 @@ fun HistoryScreen(vm: AppViewModel) {
     var proof by remember { mutableStateOf<String?>(null) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().luxAmbient().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.rise(0)) { Hero(Icons.Filled.History, "Riwayat", "Semua riwayat setoran dan penarikan saldo kamu.", GM.TileIndigo) }
@@ -197,7 +200,7 @@ fun WalletScreen(vm: AppViewModel) {
     var showWd by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().luxAmbient().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (d == null) {
@@ -212,13 +215,24 @@ fun WalletScreen(vm: AppViewModel) {
             val shown = countUp(bal)
 
             Column(
-                Modifier.rise(0).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(GM.Grad)
+                Modifier.rise(0).fillMaxWidth()
+                    .shadow(20.dp, RoundedCornerShape(28.dp), ambientColor = Color(0xFF1B3BB8).copy(alpha = 0.55f), spotColor = Color(0xFF3B2FD0).copy(alpha = 0.65f))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(Lux.Night, start = Offset.Zero, end = Offset(900f, 1100f)))
+                    .auroraSheen(a = Color(0xFF7FB2FF).copy(alpha = 0.22f), b = Color(0xFFB794F6).copy(alpha = 0.30f))
                     .drawBehind {
-                        drawCircle(Color.White.copy(alpha = 0.10f), radius = 120.dp.toPx(), center = Offset(size.width, 0f))
-                        drawCircle(Color.White.copy(alpha = 0.08f), radius = 80.dp.toPx(), center = Offset(0f, size.height))
-                    }.padding(20.dp)
+                        drawCircle(Color.White.copy(alpha = 0.07f), radius = 120.dp.toPx(), center = Offset(size.width, 0f))
+                        drawCircle(Color.White.copy(alpha = 0.05f), radius = 80.dp.toPx(), center = Offset(0f, size.height))
+                    }
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color(0xFFF6D06F).copy(alpha = 0.85f), Color.White.copy(alpha = 0.08f), Color(0xFFF6D06F).copy(alpha = 0.55f))),
+                        RoundedCornerShape(28.dp),
+                    )
+                    .padding(20.dp)
             ) {
-                Text("Saldo utama", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                Text("SALDO UTAMA", color = Color(0xFFF6D06F), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                Spacer(Modifier.height(4.dp))
                 Text(rp(shown), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
                 val note = d.optString("note")
                 if (note.isNotBlank()) Text("Proses penarikan: $note", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)

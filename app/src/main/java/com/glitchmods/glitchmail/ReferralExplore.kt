@@ -73,6 +73,16 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import org.json.JSONObject
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 
 /* ---------- Referral ---------- */
 
@@ -83,150 +93,148 @@ fun ReferralScreen(vm: AppViewModel, onBack: () -> Unit) {
     val clip = LocalClipboardManager.current
     SubScaffold("Referral", onBack) {
         if (d == null) {
-            SkeletonBlock(200.dp)
+            SkeletonBlock(230.dp)
+            SkeletonBlock(120.dp)
             SkeletonBlock(150.dp)
         } else {
             val pct = d.optInt("percent")
-            Column(
-                Modifier.rise(0).fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF3A63E8), Color(0xFF8B5CF6)))).padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(Icons.Filled.CardGiftcard, null, tint = Color.White, modifier = Modifier.size(44.dp))
-                Spacer(Modifier.height(8.dp))
-                Text("PROGRAM REFERRAL REWARD", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, textAlign = TextAlign.Center)
-                Text("Dapatkan $pct% bonus dari setoran pertama teman!", color = Color.White.copy(alpha = 0.9f), textAlign = TextAlign.Center, fontSize = 13.sp)
-            }
-            GCard(Modifier.rise(1)) {
-                StepRow("1", "Bagikan link", "Undang teman lewat link referral kamu.")
-                Spacer(Modifier.height(10.dp))
-                StepRow("2", "Teman stor Gmail", "Teman daftar dan mengirim stor Gmail pertamanya.")
-                Spacer(Modifier.height(10.dp))
-                StepRow("3", "Bonus otomatis", "$pct% hasil stor pertama teman masuk ke saldo referral. Stor selanjutnya milik teman 100%.")
-            }
             val ref = d.optLong("ref_balance")
-            GCard(Modifier.rise(2)) {
-                Text("Saldo referral (belum diklaim)", color = GM.Mute, fontSize = 12.sp)
-                Text(rp(countUp(ref)), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = GM.Ink)
-                Text("Klaim untuk memasukkan ke saldo utama, baru bisa ditarik ke e-wallet.", color = GM.Mute, fontSize = 12.sp)
+            val link = d.optString("link")
+            val shareText = d.optString("share_text")
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+            val openUrl = { url: String ->
+                try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                catch (e: Exception) { Toast.makeText(ctx, "Tidak ada aplikasi yang bisa membukanya.", Toast.LENGTH_SHORT).show() }
+            }
+            val cardShape = RoundedCornerShape(26.dp)
+            Column(
+                Modifier.rise(0).fillMaxWidth().clip(cardShape).background(GM.Card)
+                    .border(1.dp, GM.Line, cardShape)
+                    .auroraSheen(GM.Violet.copy(alpha = 0.10f), GM.Brand.copy(alpha = 0.08f))
+                    .padding(18.dp),
+            ) {
+                Box(Modifier.reveal(0)) { GiftHero(pct) }
+                Spacer(Modifier.height(16.dp))
+                StepCard(1, "Bagikan Link", "Undang teman lewat link referral kamu.", Modifier.reveal(1))
                 Spacer(Modifier.height(12.dp))
-                GButton("Klaim ke Saldo Utama", enabled = ref > 0 && !vm.busy, color = GM.TileViolet.second) {
-                    vm.act("claim_referral", refresh = listOf("referral", "wallet"), successTitle = "Bonus diklaim")
-                }
-            }
-            GCard(Modifier.rise(3)) {
-                Text("Total bonus referral (sepanjang waktu)", color = GM.Mute, fontSize = 12.sp)
-                Text(rp(d.optLong("total")), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = GM.TileViolet.second)
-                val paid = d.optInt("paid")
-                Text(if (paid > 0) "$paid teman sudah memberi bonus." else "Belum ada teman yang menyetor.", color = GM.Mute, fontSize = 12.sp)
-            }
-            GCard(Modifier.rise(4)) {
-                SectionTitle("Link referral kamu")
-                Spacer(Modifier.height(8.dp))
-                val link = d.optString("link")
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(GM.Bg).padding(12.dp)) {
-                    Text(link, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = GM.Ink2)
-                }
+                StepCard(2, "Teman Stor Gmail", "Teman daftar & mengirim stor Gmail sampai ${d.optInt("min_deposits", 1)} setoran di-ACC" + (if (d.optInt("min_age_days") > 0) " (akun minimal ${d.optInt("min_age_days")} hari)." else "."), Modifier.reveal(2))
+                Spacer(Modifier.height(12.dp))
+                StepCard(3, "Bonus Otomatis", "$pct% hasil stor teman masuk ke saldo referral kamu (sekali per teman, setelah syarat terpenuhi). Stor selanjutnya milik teman 100%.", Modifier.reveal(3))
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { clip.setText(AnnotatedString(link)); Toast.makeText(ctx, "Link disalin.", Toast.LENGTH_SHORT).show() },
-                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
-                    ) { Text("Salin", fontWeight = FontWeight.Bold) }
-                    OutlinedButton(
-                        onClick = {
-                            val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, d.optString("share_text")) }
-                            ctx.startActivity(Intent.createChooser(i, "Bagikan lewat"))
-                        },
-                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
-                    ) { Text("Bagikan", fontWeight = FontWeight.Bold) }
+                Text(
+                    "Bonus tidak diberikan untuk akun ganda: perangkat, jaringan/IP, atau email yang sama dengan pengundang atau teman lain." +
+                        (if (d.optInt("daily_max") > 0) " Maksimal ${d.optInt("daily_max")} bonus per 24 jam." else ""),
+                    color = GM.Mute, fontSize = 12.sp,
+                )
+
+                Spacer(Modifier.height(22.dp))
+                RefBox("Saldo referral (belum diklaim)", modifier = Modifier.reveal(4)) {
+                    MoneyText(rp(countUp(ref)), 34)
+                    Text(
+                        "Klaim untuk masukkan ke saldo utama, baru bisa ditarik ke e-wallet.", color = GM.Mute,
+                        fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    GButton("Klaim ke Saldo Utama", enabled = ref > 0 && !vm.busy, color = GM.TileViolet.second) {
+                        vm.act("claim_referral", refresh = listOf("referral", "wallet"), successTitle = "Bonus diklaim")
+                    }
                 }
-            }
-            GCard(Modifier.rise(5)) {
-                SectionTitle("Kartu bagikan")
+                Spacer(Modifier.height(22.dp))
+                RefBox("Total bonus referral (sepanjang waktu)", vio = true, modifier = Modifier.reveal(5)) {
+                    MoneyText(rp(countUp(d.optLong("total"))), 27)
+                    val paid = d.optInt("paid")
+                    Text(
+                        if (paid > 0) "$paid teman sudah memberi bonus." else "Belum ada teman yang menyetor.",
+                        color = GM.Mute, fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                    )
+                }
+
+                Spacer(Modifier.height(26.dp))
+                Box(Modifier.reveal(6)) { SectionTitle("Link referral anda") }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.reveal(6).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val rowShape = RoundedCornerShape(15.dp)
+                    Box(
+                        Modifier.weight(1f).height(50.dp).clip(rowShape).background(GM.Card).border(1.5.dp, GM.Line, rowShape).padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(link, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = GM.Violet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ActionPill(
+                        if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy, if (copied) "Tersalin" else "Salin",
+                        Modifier.height(50.dp), fill = VioGrad, fg = Color.White,
+                    ) {
+                        clip.setText(AnnotatedString(link)); copied = true
+                        Toast.makeText(ctx, "Link disalin.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                Spacer(Modifier.height(26.dp))
+                Box(Modifier.reveal(7)) { SectionTitle("Kartu bagikan") }
                 Spacer(Modifier.height(10.dp))
                 val userName = vm.home?.optJSONObject("user")?.optString("name").orEmpty()
                 val card = remember(d, userName) { ShareCard.render(userName, d.optString("code"), d.optString("link")) }
                 androidx.compose.foundation.Image(
                     bitmap = card.asImageBitmap(), contentDescription = "Kartu undangan",
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                    modifier = Modifier.reveal(7).fillMaxWidth().clip(RoundedCornerShape(18.dp)).shineOnce(900L, 1300),
                 )
                 Spacer(Modifier.height(12.dp))
-                val shareText = d.optString("share_text")
-                val openUrl = { url: String ->
-                    try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-                    catch (e: Exception) { Toast.makeText(ctx, "Tidak ada aplikasi yang bisa membukanya.", Toast.LENGTH_SHORT).show() }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        GButton("WhatsApp", color = GM.Green) {
-                            openUrl("https://wa.me/?text=" + java.net.URLEncoder.encode(shareText, "UTF-8"))
-                        }
+                Row(Modifier.reveal(8).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionPill(Icons.Filled.Chat, "WhatsApp", Modifier.weight(1f), fill = GreenGrad, fg = Color.White) {
+                        openUrl("https://wa.me/?text=" + java.net.URLEncoder.encode(shareText, "UTF-8"))
                     }
-                    OutlinedButton(
-                        onClick = {
-                            openUrl(
-                                "https://t.me/share/url?url=" + java.net.URLEncoder.encode(d.optString("link"), "UTF-8") +
-                                    "&text=" + java.net.URLEncoder.encode("Ayo gabung Glitch Mail, setor Gmail dapat saldo!", "UTF-8"),
-                            )
-                        },
-                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
-                    ) { Text("Telegram", fontWeight = FontWeight.Bold) }
+                    ActionPill(Icons.Filled.Send, "Telegram", Modifier.weight(1f), fill = BlueGrad, fg = Color.White) {
+                        openUrl(
+                            "https://t.me/share/url?url=" + java.net.URLEncoder.encode(link, "UTF-8") +
+                                "&text=" + java.net.URLEncoder.encode("Ayo gabung Glitch Mail, setor Gmail dapat saldo!", "UTF-8"),
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal membagikan gambar.", Toast.LENGTH_SHORT).show() } },
-                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
-                    ) { Text("Bagikan", fontWeight = FontWeight.Bold) }
-                    OutlinedButton(
-                        onClick = {
-                            val ok = try { ShareCard.saveToGallery(ctx, card) } catch (e: Exception) { false }
-                            if (ok) Toast.makeText(ctx, "Gambar disimpan di galeri (Pictures/GlitchMail).", Toast.LENGTH_SHORT).show()
-                            else try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal menyimpan gambar.", Toast.LENGTH_SHORT).show() }
-                        },
-                        modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(16.dp),
-                    ) { Text("Unduh gambar", fontWeight = FontWeight.Bold) }
+                Row(Modifier.reveal(8).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionPill(Icons.Filled.Share, "Bagikan", Modifier.weight(1f)) {
+                        try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal membagikan gambar.", Toast.LENGTH_SHORT).show() }
+                    }
+                    ActionPill(Icons.Filled.Download, "Unduh gambar", Modifier.weight(1f)) {
+                        val ok = try { ShareCard.saveToGallery(ctx, card) } catch (e: Exception) { false }
+                        if (ok) Toast.makeText(ctx, "Gambar disimpan di galeri (Pictures/GlitchMail).", Toast.LENGTH_SHORT).show()
+                        else try { ShareCard.share(ctx, card, shareText) } catch (e: Exception) { Toast.makeText(ctx, "Gagal menyimpan gambar.", Toast.LENGTH_SHORT).show() }
+                    }
                 }
-            }
-            GCard(Modifier.rise(5)) {
-                SectionTitle("Daftar undangan teman")
+
+                Spacer(Modifier.height(26.dp))
+                Box(Modifier.reveal(9)) { SectionTitle("Daftar undangan teman") }
                 Spacer(Modifier.height(10.dp))
                 val fr = d.optJSONArray("friends").objs()
-                if (fr.isEmpty()) EmptyState(Icons.Filled.Group, "Belum ada teman bergabung.")
+                if (fr.isEmpty()) {
+                    val es = RoundedCornerShape(24.dp)
+                    Box(
+                        Modifier.reveal(9).fillMaxWidth().clip(es).background(GM.Soft).border(1.5.dp, GM.SoftLine, es).padding(22.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Belum ada teman bergabung.", color = GM.Mute, fontStyle = FontStyle.Italic, fontSize = 13.5.sp)
+                    }
+                }
                 fr.forEachIndexed { i, f ->
-                    if (i > 0) Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(f.optString("name"), null, 40.dp)
-                        Spacer(Modifier.width(12.dp))
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(GM.Line))
+                    Row(Modifier.reveal(9 + (i + 1).coerceAtMost(6)).fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(f.optString("name"), null, 44.dp)
+                        Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(f.optString("name"), fontWeight = FontWeight.SemiBold, color = GM.Ink)
+                            Text(f.optString("name"), fontWeight = FontWeight.ExtraBold, color = GM.Ink)
                             Text("Bergabung ${f.optString("joined")}", color = GM.Mute, fontSize = 11.sp)
                         }
-                        if (f.isNull("bonus")) {
-                            StatusPill("pending")
-                        } else {
-                            Box(Modifier.clip(RoundedCornerShape(99.dp)).background(GM.TileGreen.first).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                                Text("+${rp(f.optLong("bonus"))}", color = GM.TileGreen.second, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
+                        val pill = if (f.isNull("bonus")) GM.TileAmber else GM.TileGreen
+                        Box(Modifier.clip(RoundedCornerShape(99.dp)).background(pill.first).padding(horizontal = 12.dp, vertical = 5.dp)) {
+                            Text(
+                                if (f.isNull("bonus")) (if (f.optInt("acc") > 0) "Menunggu syarat" else "Belum stor") else "+${rp(f.optLong("bonus"))}",
+                                color = pill.second, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StepRow(n: String, title: String, text: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(GM.TileViolet.first), contentAlignment = Alignment.Center) {
-            Text(n, color = GM.TileViolet.second, fontWeight = FontWeight.ExtraBold)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(title, fontWeight = FontWeight.Bold, color = GM.Ink)
-            Text(text, color = GM.Mute, fontSize = 12.sp)
         }
     }
 }
@@ -356,7 +364,7 @@ fun HargaScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FactRow("Minimal penarikan ${rp(d.optLong("min_withdraw"))}.")
                 Spacer(Modifier.height(8.dp))
-                FactRow("Undang teman, dapat ${d.optInt("referral_percent")}% bonus dari setoran pertamanya.")
+                FactRow("Undang teman, dapat ${d.optInt("referral_percent")}% bonus dari setoran temanmu.")
                 Spacer(Modifier.height(16.dp))
                 GButton("Stor Gmail Sekarang") { vm.selectTab(2) }
             }

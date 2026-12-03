@@ -30,6 +30,15 @@ object GM {
     val Rose get() = if (dark) Color(0xFFFF5A78) else Color(0xFFDC2644)
     val Green get() = if (dark) Color(0xFF34D399) else Color(0xFF059669)
 
+    // Warna kartu referral (sama dengan .step / .ref-box di style.css website)
+    val Soft get() = if (dark) Color(0xFF1A2442) else Color(0xFFF8FAFF)
+    val SoftLine get() = if (dark) Color(0xFF243250) else Color(0xFFDBE8FF)
+    val StepLine get() = if (dark) Color(0xFF243250) else Color(0xFFE1EAFB)
+    val VioSoft get() = if (dark) Color(0xFF241A3D) else Color(0xFFF7F2FF)
+    val VioLine get() = if (dark) Color(0xFF3A2A5E) else Color(0xFFE6D9FB)
+    val Violet get() = if (dark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+    val VioLabel get() = Color(0xFFA78BFA)
+
     // Pasangan (latar, ikon) tiap warna tile.
     val TileBlue get() = if (dark) Color(0xFF16284A) to Color(0xFF6CA2FF) else Color(0xFFE6F0FF) to Color(0xFF2563EB)
     val TileSky get() = if (dark) Color(0xFF10303F) to Color(0xFF55BDF0) else Color(0xFFE1F2FC) to Color(0xFF0A7BB8)

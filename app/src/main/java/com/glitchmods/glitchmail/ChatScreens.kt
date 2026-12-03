@@ -1,12 +1,14 @@
 package com.glitchmods.glitchmail
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -186,6 +188,7 @@ private fun ChatFrame(
     title: String, sub: String, avatarName: String, avatarUrl: String?, onBack: () -> Unit, menu: (@Composable () -> Unit)?,
     notice: String?, st: ChatState, vm: AppViewModel, inputEnabled: Boolean, hint: String,
     onSend: (String) -> Unit, onImage: (Uri) -> Unit,
+    maintContent: (@Composable () -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(st.msgs.size) { if (st.msgs.isNotEmpty()) listState.animateScrollToItem(st.msgs.size - 1) }
@@ -203,11 +206,19 @@ private fun ChatFrame(
             }
             menu?.invoke()
         }
-        if (notice != null) Box(Modifier.padding(12.dp)) { Notice(notice, GM.TileAmber) }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-            items(st.msgs, key = { it.optLong("id") }) { m -> ChatBubble(vm, m) }
+        if (maintContent != null) {
+            // Maintenance: seperti website, isi chat dan kotak ketik disembunyikan, diganti panel + hitung mundur.
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp),
+                verticalArrangement = Arrangement.Center,
+            ) { maintContent() }
+        } else {
+            if (notice != null) Box(Modifier.padding(12.dp)) { Notice(notice, GM.TileAmber) }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+                items(st.msgs, key = { it.optLong("id") }) { m -> ChatBubble(vm, m) }
+            }
+            ChatInput(inputEnabled, hint, onSend, onImage)
         }
-        ChatInput(inputEnabled, hint, onSend, onImage)
     }
 }
 
@@ -229,6 +240,9 @@ fun MemberChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     val status = info?.optString("status") ?: ""
     val raw = st.raw
     val maint = raw?.optBoolean("maint") == true
+    // Data maintenance dari server dipertahankan selama waktu selesainya sama, supaya hitung mundur tidak tersentak tiap polling.
+    val mInfo = raw?.optJSONObject("maint_info")
+    val mStable = remember(maint, mInfo?.optLong("until_ts", 0L), mInfo?.optString("title"), mInfo?.optString("message")) { mInfo }
     val sub = when {
         st.error != null -> "Tidak tersedia"
         status == "waiting" -> "Antrean ke-${info?.optInt("position")} · estimasi ${info?.optInt("est_min")} menit"
@@ -251,6 +265,12 @@ fun MemberChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         notice = st.error ?: if (maint) "Live chat sedang maintenance. Coba lagi nanti." else if (status.isEmpty() || status == "closed") greeting.ifBlank { "Tulis pesan untuk memulai chat dengan tim kami." } else null,
         st = st, vm = vm, inputEnabled = st.error == null && !maint, hint = "Tulis pesan…",
         onSend = { vm.chatSend(false, it) }, onImage = { vm.chatImage(false, it) },
+        maintContent = if (maint) ({
+            Box(Modifier.rise(0)) {
+                if (mStable != null) MaintPanelJson(mStable)
+                else MaintPanel("Live chat sedang maintenance", "Live chat sementara ditutup dan akan dibuka kembali segera.", null, 0L, false)
+            }
+        }) else null,
     )
     if (confirmEnd) {
         AlertDialog(

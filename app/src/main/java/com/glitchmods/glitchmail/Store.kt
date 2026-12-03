@@ -48,6 +48,11 @@ class Store(private val ctx: Context) {
         get() = sp.getString("theme", "auto") ?: "auto"
         set(v) { sp.edit().putString("theme", v).apply() }
 
+    /** Kode referal dari link undangan aplikasi, disimpan sampai dipakai saat daftar. */
+    var pendingRef: String?
+        get() = sp.getString("pending_ref", null)
+        set(v) { sp.edit().apply { if (v.isNullOrEmpty()) remove("pending_ref") else putString("pending_ref", v) }.apply() }
+
     var fcmToken: String?
         get() = sp.getString("fcm", null)
         set(v) { sp.edit().apply { if (v == null) remove("fcm") else putString("fcm", v) }.apply() }

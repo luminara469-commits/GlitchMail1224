@@ -12,6 +12,14 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.core.animateDpAsState
@@ -87,6 +95,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -170,20 +182,7 @@ fun InfoScreen(
 }
 
 @Composable
-fun MaintenanceScreen(s: ServerState, onRetry: () -> Unit) {
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(s) {
-        while (true) {
-            delay(1000)
-            tick++
-        }
-    }
-    val rem = remember(tick, s) { if (s.countdown) s.remainingSec() else null }
-    val text = rem?.let {
-        String.format(Locale.US, "%02d:%02d:%02d", it / 3600, (it % 3600) / 60, it % 60)
-    }
-    InfoScreen(Icons.Filled.Build, GM.TileRose, s.title.ifBlank { "Aplikasi sedang maintenance" }, s.message, text, "Cek lagi", onRetry)
-}
+fun MaintenanceScreen(s: ServerState, onRetry: () -> Unit) = MaintenanceFullScreen(s, onRetry)
 
 @Composable
 fun UpdateScreen(s: ServerState) {
@@ -325,7 +324,7 @@ fun MainFrame(vm: AppViewModel) {
         if (!vm.isStaff && chatOn && route != Route.MemberChat && route != Route.StorBulk) {
             Box(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = if (route == null) 92.dp else 24.dp)
+                    .padding(end = 16.dp, bottom = if (route == null) 100.dp else 24.dp)
                     .size(54.dp).shadow(8.dp, CircleShape).clip(CircleShape)
                     .background(if (chatMaint) Brush.linearGradient(listOf(GM.Mute, GM.Mute)) else GM.Grad)
                     .pressable { vm.open(Route.MemberChat) },
@@ -379,8 +378,10 @@ fun TabsFrame(vm: AppViewModel) {
                 targetState = vm.tab,
                 transitionSpec = {
                     val dir = if (targetState > initialState) 1 else -1
-                    (fadeIn(tween(280)) + slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it / 8 * dir }) togetherWith
-                        (fadeOut(tween(140)) + slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it / 8 * dir })
+                    (fadeIn(tween(320, delayMillis = 60)) + scaleIn(tween(420, easing = FastOutSlowInEasing), initialScale = 0.94f) +
+                        slideInHorizontally(tween(420, easing = FastOutSlowInEasing)) { it / 6 * dir }) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(tween(300), targetScale = 0.97f) +
+                            slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it / 8 * dir })
                 },
                 label = "tabs", modifier = Modifier.weight(1f),
             ) { t ->
@@ -400,18 +401,35 @@ fun TabsFrame(vm: AppViewModel) {
 fun TopBar(vm: AppViewModel) {
     val name = vm.home?.optJSONObject("user")?.optString("name") ?: ""
     val avatar = vm.home?.optJSONObject("user")?.str("avatar_url")
+    val logoShape = RoundedCornerShape(14.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(GM.Grad), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Email, null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Box(
+            Modifier.size(42.dp)
+                .shadow(8.dp, logoShape, ambientColor = GM.Brand.copy(alpha = 0.5f), spotColor = GM.Brand.copy(alpha = 0.55f))
+                .clip(logoShape).background(GM.Grad)
+                .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.05f))), logoShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Email, null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.width(10.dp))
-        Text("Glitch Mail", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = GM.Ink, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Glitch Mail", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = GM.Ink, maxLines = 1)
+            Text(
+                if (name.isBlank()) "Selamat datang" else "Halo, $name", fontSize = 11.5.sp, color = Lux.GoldDeep,
+                fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
         if (vm.isStaff) {
-            IconButton(onClick = { vm.open(Route.Staff) }) {
+            IconButton(
+                onClick = { vm.open(Route.Staff) },
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(GM.Card).border(1.dp, GM.Line, CircleShape),
+            ) {
                 BadgedBox(badge = { if (vm.staffBadge > 0) Badge { Text(vm.staffBadge.coerceAtMost(99).toString()) } }) {
                     Icon(Icons.Filled.AdminPanelSettings, "Panel staf", tint = GM.Brand)
                 }
             }
+            Spacer(Modifier.width(8.dp))
         }
         val bellT = rememberInfiniteTransition(label = "bell")
         val bellRot by bellT.animateFloat(
@@ -419,7 +437,10 @@ fun TopBar(vm: AppViewModel) {
             infiniteRepeatable(keyframes { durationMillis = 3200; 0f at 0; 14f at 100; -12f at 220; 10f at 340; -8f at 460; 4f at 560; 0f at 650; 0f at 3200 }),
             label = "bellrot",
         )
-        IconButton(onClick = { vm.open(Route.Notifs) }) {
+        IconButton(
+            onClick = { vm.open(Route.Notifs) },
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(GM.Card).border(1.dp, GM.Line, CircleShape),
+        ) {
             BadgedBox(badge = { if (vm.unread > 0) Badge { Text(vm.unread.coerceAtMost(99).toString()) } }) {
                 Icon(
                     Icons.Filled.Notifications, "Notifikasi", tint = if (vm.unread > 0) GM.Brand else GM.Ink2,
@@ -430,27 +451,56 @@ fun TopBar(vm: AppViewModel) {
                 )
             }
         }
-        Spacer(Modifier.width(4.dp))
-        Box(Modifier.pressable { vm.selectTab(4) }) { Avatar(name, avatar, 38.dp) }
+        Spacer(Modifier.width(8.dp))
+        // Foto profil dengan cincin emas-ungu-biru yang berputar pelan.
+        val ringT = rememberInfiniteTransition(label = "avring")
+        val ringAng by ringT.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "avang")
+        val ringColors = listOf(Color(0xFFF6D06F), Color(0xFF9B5CF6), Color(0xFF3B8BFF), Color(0xFFF6D06F))
+        Box(
+            Modifier.size(46.dp)
+                .drawBehind { rotate(ringAng) { drawCircle(Brush.sweepGradient(ringColors), radius = size.minDimension / 2f) } }
+                .padding(4.dp)
+                .pressable { vm.selectTab(4) },
+            contentAlignment = Alignment.Center,
+        ) { Avatar(name, avatar, 38.dp) }
     }
 }
 
-/** Bar bawah: tombol Stor melayang di tengah, label tidak terpotong, aman terhadap tombol navigasi sistem. */
+/** Bar bawah mewah: pil kaca melayang, penanda gradasi yang meluncur, tombol Stor berbingkai emas. */
 @Composable
 fun BottomBar(tab: Int, onSelect: (Int) -> Unit) {
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().shadow(14.dp).background(GM.Card).navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
-                NavItem(Icons.Filled.Home, "Beranda", tab == 0, Modifier.weight(1f)) { onSelect(0) }
-                NavItem(Icons.Filled.History, "Riwayat", tab == 1, Modifier.weight(1f)) { onSelect(1) }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                    Text(
-                        "Stor", color = if (tab == 2) GM.Brand else GM.Mute, fontSize = 11.sp,
-                        fontWeight = if (tab == 2) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(bottom = 9.dp),
-                    )
+    val barShape = RoundedCornerShape(30.dp)
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+        Box(
+            Modifier.fillMaxWidth()
+                .shadow(18.dp, barShape, ambientColor = GM.Brand.copy(alpha = 0.30f), spotColor = GM.Brand.copy(alpha = 0.40f))
+                .clip(barShape).background(GM.Card)
+                .border(1.dp, Brush.linearGradient(listOf(GM.Brand.copy(alpha = 0.35f), GM.Line, Lux.Gold.copy(alpha = 0.60f))), barShape)
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(68.dp)) {
+                val slot = maxWidth / 5
+                // Penanda "cair": meluncur antar tab dengan pegas, sedikit melenting.
+                val pos by animateFloatAsState(tab.toFloat(), spring(dampingRatio = 0.55f, stiffness = 260f), label = "navpos")
+                val show by animateFloatAsState(if (tab == 2) 0f else 1f, tween(220), label = "navshow")
+                Box(
+                    Modifier.offset(x = slot * pos + (slot - 54.dp) / 2, y = 10.dp).width(54.dp).height(30.dp)
+                        .graphicsLayer { alpha = show }
+                        .shadow(8.dp, CircleShape, ambientColor = GM.Brand.copy(alpha = 0.5f), spotColor = GM.Brand.copy(alpha = 0.6f))
+                        .clip(CircleShape).background(GM.Grad)
+                        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.05f))), CircleShape)
+                )
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    NavItem(Icons.Filled.Home, "Beranda", tab == 0, Modifier.weight(1f)) { onSelect(0) }
+                    NavItem(Icons.Filled.History, "Riwayat", tab == 1, Modifier.weight(1f)) { onSelect(1) }
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                        Text(
+                            "Stor", color = if (tab == 2) GM.Brand else GM.Mute, fontSize = 11.sp,
+                            fontWeight = if (tab == 2) FontWeight.ExtraBold else FontWeight.Medium, modifier = Modifier.padding(bottom = 9.dp),
+                        )
+                    }
+                    NavItem(Icons.Filled.AccountBalanceWallet, "Dompet", tab == 3, Modifier.weight(1f)) { onSelect(3) }
+                    NavItem(Icons.Filled.Person, "Saya", tab == 4, Modifier.weight(1f)) { onSelect(4) }
                 }
-                NavItem(Icons.Filled.AccountBalanceWallet, "Dompet", tab == 3, Modifier.weight(1f)) { onSelect(3) }
-                NavItem(Icons.Filled.Person, "Saya", tab == 4, Modifier.weight(1f)) { onSelect(4) }
             }
         }
         Box(Modifier.align(Alignment.TopCenter).offset(y = (-24).dp)) { StorButton(tab == 2) { onSelect(2) } }
@@ -459,23 +509,19 @@ fun BottomBar(tab: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 private fun NavItem(icon: ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val color by animateColorAsState(if (selected) GM.Brand else GM.Mute, label = "navcolor")
-    val barW by animateDpAsState(if (selected) 22.dp else 0.dp, spring(dampingRatio = 0.55f, stiffness = 400f), label = "navbar")
-    val pillW by animateDpAsState(if (selected) 50.dp else 0.dp, spring(dampingRatio = 0.6f, stiffness = 380f), label = "navpill")
-    val sc by animateFloatAsState(if (selected) 1.18f else 1f, spring(dampingRatio = 0.38f, stiffness = 380f), label = "navsc")
-    val lift by animateDpAsState(if (selected) (-1).dp else 0.dp, spring(dampingRatio = 0.5f, stiffness = 400f), label = "navlift")
-    Column(modifier.fillMaxHeight().pressable(onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.width(barW).height(3.dp).clip(CircleShape).background(GM.Brand))
-        Spacer(Modifier.height(4.dp))
+    val iconColor by animateColorAsState(if (selected) Color.White else GM.Mute, label = "navicon")
+    val labelColor by animateColorAsState(if (selected) GM.Brand else GM.Mute, label = "navlabel")
+    val sc by animateFloatAsState(if (selected) 1.14f else 1f, spring(dampingRatio = 0.38f, stiffness = 380f), label = "navsc")
+    Column(modifier.fillMaxHeight().pressable(onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top) {
+        Spacer(Modifier.height(10.dp))
         Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(pillW).height(30.dp).clip(CircleShape).background(GM.Brand.copy(alpha = 0.13f)))
             Icon(
-                icon, label, tint = color,
-                modifier = Modifier.size(24.dp).offset(y = lift).graphicsLayer { scaleX = sc; scaleY = sc },
+                icon, label, tint = iconColor,
+                modifier = Modifier.size(23.dp).graphicsLayer { scaleX = sc; scaleY = sc },
             )
         }
-        Spacer(Modifier.height(1.dp))
-        Text(label, color = color, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = labelColor, fontSize = 11.sp, fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -492,11 +538,14 @@ private fun StorButton(selected: Boolean, onClick: () -> Unit) {
     val tilt by animateFloatAsState(if (selected) -14f else 0f, spring(dampingRatio = 0.4f, stiffness = 300f), label = "stortilt")
     Box(contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(56.dp).graphicsLayer { scaleX = ring; scaleY = ring; alpha = if (selected) 0f else ringAlpha }
+            Modifier.size(58.dp).graphicsLayer { scaleX = ring; scaleY = ring; alpha = if (selected) 0f else ringAlpha }
                 .clip(CircleShape).background(GM.Brand)
         )
+        // bingkai emas mengelilingi tombol gradasi
         Box(
-            Modifier.size(56.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(GM.Card).padding(3.dp)
+            Modifier.size(58.dp)
+                .shadow(14.dp, CircleShape, ambientColor = GM.Brand.copy(alpha = 0.5f), spotColor = GM.Brand.copy(alpha = 0.75f))
+                .clip(CircleShape).background(Lux.GoldDiag).padding(2.5.dp)
                 .clip(CircleShape).background(GM.Grad).pressable(onClick),
             contentAlignment = Alignment.Center,
         ) {
