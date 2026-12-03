@@ -5,6 +5,8 @@ import AVFoundation
 import Security
 import UniformTypeIdentifiers
 import UIKit
+import CoreText
+import CryptoKit
 
 // UNIVERSAL MOBILE APP FACTORY — GLITCH MAIL IOS NATIVE
 // BY: FAIZ_FAHMI_ID
@@ -13,8 +15,8 @@ import UIKit
 
 enum GMConfig {
     static let baseURL = "https://glitchmods.com/Setoremail/"
-    static let versionCode = "3"
-    static let versionName = "3.0"
+    static let versionCode = "4"
+    static let versionName = "4.0"
     static let bundleId = "com.glitchmods.glitchmail"
     static let callbackScheme = "glitchmail"
 }
@@ -47,6 +49,30 @@ enum GM {
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
+
+    static let podiumGold = LinearGradient(
+        colors: [Color(hex: 0xFBBF24), Color(hex: 0xF59E0B), Color(hex: 0xD97706)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let podiumSilver = LinearGradient(
+        colors: [Color(hex: 0xCBD5E1), Color(hex: 0x94A3B8), Color(hex: 0x64748B)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let podiumBronze = LinearGradient(
+        colors: [Color(hex: 0xE29B63), Color(hex: 0xD08040), Color(hex: 0xB45309)],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+
+    static func cardShadow(_ dark: Bool) -> Color {
+        dark ? Color.black.opacity(0.32) : Color(hex: 0x0F172A).opacity(0.055)
+    }
+
+    static func heroGlow(_ dark: Bool) -> Color {
+        brand(dark).opacity(dark ? 0.34 : 0.24)
+    }
 
     static let surfaceFallback = Color(uiColor: .secondarySystemBackground)
 
@@ -427,6 +453,24 @@ final class GMStore {
         set { defaults.set(newValue, forKey: "gm_fcm") }
     }
 
+    var deviceId: String {
+        if let saved = defaults.string(forKey: "gm_device_id"), saved.count == 24 {
+            return saved
+        }
+        if let kc = readKeychain(account: "device_id"), kc.count == 24 {
+            defaults.set(kc, forKey: "gm_device_id")
+            return kc
+        }
+        let vendor = UIDevice.current.identifierForVendor?.uuidString ?? ""
+        let seed = vendor.count >= 8 ? "gm|\(vendor)" : UUID().uuidString
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let id = String(hex.prefix(24))
+        defaults.set(id, forKey: "gm_device_id")
+        saveKeychain(account: "device_id", value: id)
+        return id
+    }
+
     private func saveKeychain(account: String, value: String) {
         guard let data = value.data(using: .utf8) else { return }
         deleteKeychain(account: account)
@@ -484,6 +528,7 @@ final class GMApi {
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue(GMConfig.versionCode, forHTTPHeaderField: "X-App-Version")
+        req.setValue(store.deviceId, forHTTPHeaderField: "X-Device-Id")
         if auth, let t = store.token {
             req.setValue(t, forHTTPHeaderField: "X-Auth-Token")
         }
@@ -506,6 +551,7 @@ final class GMApi {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue(GMConfig.versionCode, forHTTPHeaderField: "X-App-Version")
+        req.setValue(store.deviceId, forHTTPHeaderField: "X-Device-Id")
         if let t = store.token {
             req.setValue(t, forHTTPHeaderField: "X-Auth-Token")
         }
@@ -535,6 +581,7 @@ final class GMApi {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(GMConfig.versionCode, forHTTPHeaderField: "X-App-Version")
+        req.setValue(store.deviceId, forHTTPHeaderField: "X-Device-Id")
         if let t = store.token {
             req.setValue(t, forHTTPHeaderField: "X-Auth-Token")
         }
@@ -563,6 +610,7 @@ final class GMApi {
         }
         var req = URLRequest(url: url)
         req.setValue(GMConfig.versionCode, forHTTPHeaderField: "X-App-Version")
+        req.setValue(store.deviceId, forHTTPHeaderField: "X-Device-Id")
         if let t = store.token {
             req.setValue(t, forHTTPHeaderField: "X-Auth-Token")
         }
@@ -733,8 +781,155 @@ func urlEncode(_ s: String) -> String {
 }
 
 @MainActor
+enum GMHaptic {
+    static func light() {
+        let g = UIImpactFeedbackGenerator(style: .light)
+        g.impactOccurred()
+    }
+
+    static func medium() {
+        let g = UIImpactFeedbackGenerator(style: .medium)
+        g.impactOccurred()
+    }
+
+    static func selection() {
+        let g = UISelectionFeedbackGenerator()
+        g.selectionChanged()
+    }
+
+    static func notify(_ ok: Bool) {
+        let g = UINotificationFeedbackGenerator()
+        g.notificationOccurred(ok ? .success : .error)
+    }
+}
+
+final class GMFontLoader: ObservableObject {
+    static let shared = GMFontLoader()
+    @Published private(set) var postScriptNames: [Int: String] = [:]
+    private let lock = NSLock()
+    private var cachedNames: [Int: String] = [:]
+    private var started = false
+
+    private let weights = [400, 500, 600, 700, 800]
+    private let cssURL = "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+
+    func preload() {
+        lock.lock()
+        let already = started
+        if !already { started = true }
+        lock.unlock()
+        guard !already else { return }
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            let registered = await self.loadOrDownload()
+            if !registered.isEmpty {
+                self.lock.lock()
+                self.cachedNames = registered
+                self.lock.unlock()
+                await MainActor.run {
+                    self.postScriptNames = registered
+                }
+            }
+        }
+    }
+
+    func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let target: Int = {
+            switch weight {
+            case .heavy, .black: return 800
+            case .bold: return 700
+            case .semibold: return 600
+            case .medium: return 500
+            default: return 400
+            }
+        }()
+        lock.lock()
+        let name = cachedNames[target]
+        lock.unlock()
+        if let name = name {
+            return .custom(name, size: size)
+        }
+        return .system(size: size, weight: weight)
+    }
+
+    private func loadOrDownload() async -> [Int: String] {
+        let fm = FileManager.default
+        guard let baseDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return [:]
+        }
+        let dir = baseDir.appendingPathComponent("gm_fonts", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var files: [Int: URL] = [:]
+        for w in weights {
+            files[w] = dir.appendingPathComponent("pjs_\(w).ttf")
+        }
+
+        let needsDownload = files.values.contains { url in
+            let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            return size < 1000
+        }
+
+        if needsDownload, let url = URL(string: cssURL) {
+            if let (cssData, _) = try? await URLSession.shared.data(from: url),
+               let css = String(data: cssData, encoding: .utf8) {
+                var chosen: [Int: String] = [:]
+                var prevLatin = false
+                let blocks = css.components(separatedBy: "@font-face")
+                for (i, block) in blocks.enumerated() {
+                    if i == 0 {
+                        prevLatin = block.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("/* latin */")
+                        continue
+                    }
+                    let w = firstMatch(in: block, pattern: #"font-weight:\s*(\d+)"#).flatMap { Int($0) }
+                    let fontUrl = firstMatch(in: block, pattern: #"url\(([^)]+)\)"#)
+                        .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\"")) }
+                    if let w = w, let fontUrl = fontUrl, (prevLatin || chosen[w] == nil) {
+                        chosen[w] = fontUrl
+                    }
+                    prevLatin = block.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("/* latin */")
+                }
+
+                for (w, fileURL) in files {
+                    let curSize = (try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.intValue ?? 0
+                    if curSize > 1000 { continue }
+                    guard let remoteStr = chosen[w], let remoteURL = URL(string: remoteStr) else { continue }
+                    if let (data, resp) = try? await URLSession.shared.data(from: remoteURL),
+                       (resp as? HTTPURLResponse)?.statusCode == 200,
+                       data.count > 1000 {
+                        try? data.write(to: fileURL, options: .atomic)
+                    }
+                }
+            }
+        }
+
+        var out: [Int: String] = [:]
+        for (w, fileURL) in files {
+            guard let data = try? Data(contentsOf: fileURL), data.count > 1000,
+                  let provider = CGDataProvider(data: data as CFData),
+                  let cgFont = CGFont(provider) else { continue }
+            CTFontManagerRegisterGraphicsFont(cgFont, nil)
+            if let psName = cgFont.postScriptName as String? {
+                out[w] = psName
+            }
+        }
+        return out
+    }
+
+    private func firstMatch(in text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else { return nil }
+        return ns.substring(with: match.range(at: 1))
+    }
+}
+
+@MainActor
 func copyToClipboard(_ text: String, vm: AppViewModel? = nil) {
     UIPasteboard.general.string = text
+    GMHaptic.light()
     vm?.showToast("Disalin.")
 }
 
@@ -809,6 +1004,7 @@ final class AppViewModel: ObservableObject {
 
     init() {
         themeMode = store.theme
+        GMFontLoader.shared.preload()
         start()
         startBackgroundMonitor()
     }
@@ -1687,7 +1883,158 @@ final class AppViewModel: ObservableObject {
     }
 }
 
-// MARK: - Shared UI Components
+// MARK: - Luxury Animation System & Shared UI Components
+
+struct GMPressableStyle: ButtonStyle {
+    var scale: CGFloat = 0.93
+    var haptic: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.54), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { pressed in
+                if pressed && haptic {
+                    Task { @MainActor in
+                        GMHaptic.light()
+                    }
+                }
+            }
+    }
+}
+
+struct GMRiseModifier: ViewModifier {
+    let index: Int
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 24)
+            .scaleEffect(shown ? 1 : 0.94)
+            .onAppear {
+                guard !shown else { return }
+                let delay = min(Double(max(0, index)) * 0.065, 0.52)
+                withAnimation(.spring(response: 0.48, dampingFraction: 0.74).delay(delay)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+struct GMShimmerModifier: ViewModifier {
+    let dark: Bool
+    @State private var phase: CGFloat = -1.0
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 120)
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            Color.white.opacity(dark ? 0.09 : 0.55),
+                            Color.clear
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: w * 0.65)
+                    .offset(x: phase * (w * 1.65))
+                }
+            )
+            .clipped()
+            .onAppear {
+                withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                    phase = 1.2
+                }
+            }
+    }
+}
+
+extension View {
+    func gmRise(_ index: Int = 0) -> some View {
+        modifier(GMRiseModifier(index: index))
+    }
+
+    func gmShimmer(dark: Bool) -> some View {
+        modifier(GMShimmerModifier(dark: dark))
+    }
+}
+
+private struct CountUpCurrencyBody: View, Animatable {
+    var value: Double
+    var prefix: String
+    var masked: Bool
+    var maskedText: String
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        Text(masked ? maskedText : (prefix + formatRp(Int64(value.rounded()))))
+            .monospacedDigit()
+    }
+}
+
+struct AnimatedCurrencyText: View {
+    let target: Int64
+    var prefix: String = ""
+    var masked: Bool = false
+    var maskedText: String = "Rp ••••••"
+    @State private var shown: Double = 0
+
+    var body: some View {
+        CountUpCurrencyBody(value: shown, prefix: prefix, masked: masked, maskedText: maskedText)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.95)) {
+                    shown = Double(target)
+                }
+            }
+            .onChange(of: target) { newVal in
+                withAnimation(.easeOut(duration: 0.7)) {
+                    shown = Double(newVal)
+                }
+            }
+    }
+}
+
+private struct CountUpIntBody: View, Animatable {
+    var value: Double
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        Text("\(Int64(value.rounded()))")
+            .monospacedDigit()
+    }
+}
+
+struct AnimatedIntText: View {
+    let target: Int64
+    @State private var shown: Double = 0
+
+    var body: some View {
+        CountUpIntBody(value: shown)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.9)) {
+                    shown = Double(target)
+                }
+            }
+            .onChange(of: target) { newVal in
+                withAnimation(.easeOut(duration: 0.65)) {
+                    shown = Double(newVal)
+                }
+            }
+    }
+}
 
 struct GCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
@@ -1708,25 +2055,49 @@ struct GCard<Content: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(GM.line(dark), lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(dark ? 0.08 : 0.75),
+                            GM.line(dark)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
         )
+        .shadow(color: GM.cardShadow(dark), radius: 14, x: 0, y: 6)
     }
 }
 
 struct TileView: View {
+    @Environment(\.colorScheme) private var scheme
     let icon: String
     let tile: GMTile
     var size: CGFloat = 46
+    @State private var popped = false
 
     var body: some View {
+        let dark = scheme == .dark
         ZStack {
             RoundedRectangle(cornerRadius: size / 3, style: .continuous)
                 .fill(tile.bg)
+            RoundedRectangle(cornerRadius: size / 3, style: .continuous)
+                .stroke(Color.white.opacity(dark ? 0.07 : 0.6), lineWidth: 1)
             Image(systemName: icon)
                 .font(.system(size: size * 0.44, weight: .semibold))
                 .foregroundColor(tile.fg)
         }
         .frame(width: size, height: size)
+        .shadow(color: tile.fg.opacity(dark ? 0.14 : 0.08), radius: 6, x: 0, y: 3)
+        .scaleEffect(popped ? 1.0 : 0.62)
+        .onAppear {
+            guard !popped else { return }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.56)) {
+                popped = true
+            }
+        }
     }
 }
 
@@ -1736,20 +2107,69 @@ struct GButton: View {
     var enabled: Bool = true
     var color: Color? = nil
     let action: () -> Void
+    @State private var sweep: CGFloat = -0.6
 
     var body: some View {
         let dark = scheme == .dark
         let bg = color ?? GM.brand(dark)
+        let busy = text.hasSuffix("...") || text.hasSuffix("\u{2026}")
         Button(action: action) {
-            Text(text)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(enabled ? bg : GM.line(dark))
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            HStack(spacing: 10) {
+                if busy {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .scaleEffect(0.88)
+                }
+                Text(text)
+                    .font(GMFontLoader.shared.font(15, weight: .bold))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(
+                Group {
+                    if !enabled {
+                        GM.line(dark)
+                    } else if color == nil {
+                        GM.grad
+                    } else {
+                        bg
+                    }
+                }
+            )
+            .overlay(
+                GeometryReader { geo in
+                    if enabled && !busy {
+                        LinearGradient(
+                            colors: [Color.clear, Color.white.opacity(0.32), Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(width: max(60, geo.size.width * 0.36))
+                        .offset(x: sweep * geo.size.width)
+                    }
+                }
+                .allowsHitTesting(false)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .shadow(color: enabled ? bg.opacity(dark ? 0.36 : 0.26) : Color.clear, radius: 10, x: 0, y: 5)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.955, haptic: true))
         .disabled(!enabled)
+        .animation(.easeInOut(duration: 0.18), value: enabled)
+        .task(id: enabled && !busy) {
+            guard enabled && !busy else {
+                sweep = -0.7
+                return
+            }
+            while !Task.isCancelled {
+                sweep = -0.7
+                withAnimation(.easeInOut(duration: 1.3)) {
+                    sweep = 1.45
+                }
+                try? await Task.sleep(nanoseconds: 3_600_000_000)
+            }
+        }
     }
 }
 
@@ -1764,17 +2184,18 @@ struct GhostButton: View {
         let dark = scheme == .dark
         Button(action: action) {
             Text(text)
-                .font(.system(size: 15, weight: .bold))
+                .font(GMFontLoader.shared.font(15, weight: .bold))
                 .foregroundColor(color ?? GM.ink(dark))
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
-                .background(Color.clear)
+                .background(GM.card(dark).opacity(dark ? 0.55 : 0.75))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(borderColor ?? GM.line(dark), lineWidth: 1)
                 )
         }
+        .buttonStyle(GMPressableStyle(scale: 0.97, haptic: true))
     }
 }
 
@@ -1787,28 +2208,54 @@ struct GField: View {
     var multiline: Bool = false
     var secure: Bool = false
     var showToggle: Bool = false
-    @State private var revealed: Bool = false
+    @State private var revealed: Bool
+    @FocusState private var focused: Bool
+
+    init(
+        text: Binding<String>,
+        label: String,
+        icon: String? = nil,
+        keyboard: UIKeyboardType = .default,
+        multiline: Bool = false,
+        secure: Bool = false,
+        showToggle: Bool = false,
+        startRevealed: Bool = false
+    ) {
+        self._text = text
+        self.label = label
+        self.icon = icon
+        self.keyboard = keyboard
+        self.multiline = multiline
+        self.secure = secure
+        self.showToggle = showToggle
+        self._revealed = State(initialValue: startRevealed)
+    }
 
     var body: some View {
         let dark = scheme == .dark
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(GM.mute(dark))
+                .font(GMFontLoader.shared.font(12, weight: .semibold))
+                .foregroundColor(focused ? GM.brand(dark) : GM.mute(dark))
+                .animation(.easeInOut(duration: 0.18), value: focused)
+
             HStack(alignment: multiline ? .top : .center, spacing: 10) {
                 if let icon = icon {
                     Image(systemName: icon)
-                        .foregroundColor(GM.mute(dark))
+                        .foregroundColor(focused ? GM.brand(dark) : GM.mute(dark))
                         .padding(.top, multiline ? 4 : 0)
+                        .animation(.easeInOut(duration: 0.18), value: focused)
                 }
                 if multiline {
                     TextEditor(text: $text)
+                        .focused($focused)
                         .frame(minHeight: 110)
                         .scrollContentBackground(.hidden)
                         .font(.system(size: 14))
                         .foregroundColor(GM.ink(dark))
                 } else if secure && !revealed {
                     SecureField(label, text: $text)
+                        .focused($focused)
                         .keyboardType(keyboard)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1816,6 +2263,7 @@ struct GField: View {
                         .foregroundColor(GM.ink(dark))
                 } else {
                     TextField(label, text: $text)
+                        .focused($focused)
                         .keyboardType(keyboard)
                         .textInputAutocapitalization(keyboard == .emailAddress || keyboard == .URL ? .never : .sentences)
                         .autocorrectionDisabled(keyboard == .emailAddress || keyboard == .URL || secure)
@@ -1823,7 +2271,10 @@ struct GField: View {
                         .foregroundColor(GM.ink(dark))
                 }
                 if secure && showToggle {
-                    Button(action: { revealed.toggle() }) {
+                    Button(action: {
+                        GMHaptic.selection()
+                        revealed.toggle()
+                    }) {
                         Image(systemName: revealed ? "eye.slash.fill" : "eye.fill")
                             .foregroundColor(GM.mute(dark))
                     }
@@ -1835,8 +2286,103 @@ struct GField: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(GM.line(dark), lineWidth: 1)
+                    .stroke(focused ? GM.brand(dark) : GM.line(dark), lineWidth: focused ? 1.5 : 1)
             )
+            .shadow(color: focused ? GM.brand(dark).opacity(0.16) : Color.clear, radius: 8, x: 0, y: 2)
+            .scaleEffect(focused ? 1.012 : 1.0)
+            .animation(.spring(response: 0.28, dampingFraction: 0.7), value: focused)
+        }
+    }
+}
+
+struct GDropdownView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Binding var selection: String
+    let options: [String]
+    let label: String
+    @State private var open = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: {
+                guard !options.isEmpty else { return }
+                GMHaptic.selection()
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                    open.toggle()
+                }
+            }) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .font(GMFontLoader.shared.font(11, weight: .semibold))
+                            .foregroundColor(open ? GM.brand(dark) : GM.mute(dark))
+                        Text(selection.isEmpty ? "Pilih..." : selection)
+                            .font(GMFontLoader.shared.font(16, weight: .bold))
+                            .foregroundColor(selection.isEmpty ? GM.mute(dark) : GM.ink(dark))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(open ? GM.brand(dark) : GM.mute(dark))
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .animation(.spring(response: 0.32, dampingFraction: 0.72), value: open)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 60)
+                .background(GM.surfaceFallback.opacity(dark ? 0.25 : 0.45))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(open ? GM.brand(dark) : GM.line(dark), lineWidth: open ? 1.8 : 1)
+                )
+            }
+            .buttonStyle(GMPressableStyle(scale: 0.985, haptic: false))
+
+            if open && !options.isEmpty {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(options, id: \.self) { opt in
+                            let active = opt == selection
+                            Button(action: {
+                                GMHaptic.selection()
+                                selection = opt
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    open = false
+                                }
+                            }) {
+                                HStack {
+                                    Text(opt)
+                                        .font(GMFontLoader.shared.font(14, weight: active ? .bold : .medium))
+                                        .foregroundColor(active ? GM.brand(dark) : GM.ink(dark))
+                                    Spacer()
+                                    if active {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(GM.brand(dark))
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(active ? GM.brand(dark).opacity(dark ? 0.16 : 0.08) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(GMPressableStyle(scale: 0.98, haptic: false))
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(maxHeight: 240)
+                .background(GM.card(dark))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(GM.line(dark), lineWidth: 1)
+                )
+                .shadow(color: GM.cardShadow(dark), radius: 14, x: 0, y: 6)
+                .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.96, anchor: .top)))
+            }
         }
     }
 }
@@ -1851,7 +2397,7 @@ struct ChoiceChip: View {
         let dark = scheme == .dark
         Button(action: action) {
             Text(text)
-                .font(.system(size: 13, weight: .semibold))
+                .font(GMFontLoader.shared.font(13, weight: .semibold))
                 .foregroundColor(selected ? .white : GM.ink2(dark))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -1861,7 +2407,10 @@ struct ChoiceChip: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(selected ? GM.brand(dark) : GM.line(dark), lineWidth: 1)
                 )
+                .shadow(color: selected ? GM.brand(dark).opacity(0.22) : Color.clear, radius: 6, x: 0, y: 3)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
+        .animation(.easeInOut(duration: 0.2), value: selected)
     }
 }
 
@@ -1873,7 +2422,7 @@ struct StatusPill: View {
         let dark = scheme == .dark
         let info = statusInfo(status, dark: dark)
         Text(info.0)
-            .font(.system(size: 11, weight: .bold))
+            .font(GMFontLoader.shared.font(11, weight: .bold))
             .foregroundColor(info.1.fg)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -1888,7 +2437,7 @@ struct SectionTitle: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 16, weight: .heavy))
+            .font(GMFontLoader.shared.font(16, weight: .heavy))
             .foregroundColor(GM.ink(scheme == .dark))
     }
 }
@@ -1906,11 +2455,11 @@ struct HeroView: View {
             TileView(icon: icon, tile: tile, size: 56)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 22, weight: .heavy))
+                    .font(GMFontLoader.shared.font(22, weight: .heavy))
                     .foregroundColor(GM.ink(dark))
                 if !sub.isEmpty {
                     Text(sub)
-                        .font(.system(size: 13))
+                        .font(GMFontLoader.shared.font(13))
                         .foregroundColor(GM.mute(dark))
                 }
             }
@@ -1932,7 +2481,7 @@ struct NoticeView: View {
                 .font(.system(size: 18))
                 .foregroundColor(tile.fg)
             Text(text)
-                .font(.system(size: 13))
+                .font(GMFontLoader.shared.font(13))
                 .foregroundColor(GM.ink2(dark))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1941,6 +2490,10 @@ struct NoticeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tile.bg)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(tile.fg.opacity(dark ? 0.2 : 0.12), lineWidth: 1)
+        )
     }
 }
 
@@ -1954,7 +2507,7 @@ struct EmptyStateView: View {
         VStack(spacing: 10) {
             TileView(icon: icon, tile: GM.tileSlate(dark), size: 56)
             Text(text)
-                .font(.system(size: 13))
+                .font(GMFontLoader.shared.font(13))
                 .foregroundColor(GM.mute(dark))
                 .multilineTextAlignment(.center)
         }
@@ -1967,46 +2520,61 @@ struct AnimBar: View {
     @Environment(\.colorScheme) private var scheme
     let progress: Double
     var colors: [Color]? = nil
+    @State private var animatedProgress: Double = 0
 
     var body: some View {
         let dark = scheme == .dark
         let clamped = min(1.0, max(0.0, progress))
         GeometryReader { geo in
+            let w = max(0, geo.size.width * animatedProgress)
             ZStack(alignment: .leading) {
                 Capsule().fill(GM.line(dark))
-                if let colors = colors {
-                    Capsule()
-                        .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(0, geo.size.width * clamped))
-                } else {
-                    Capsule()
-                        .fill(GM.grad)
-                        .frame(width: max(0, geo.size.width * clamped))
+                Group {
+                    if let colors = colors {
+                        Capsule()
+                            .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                    } else {
+                        Capsule()
+                            .fill(GM.grad)
+                    }
                 }
+                .frame(width: w)
+                .overlay(
+                    Capsule()
+                        .fill(Color.white.opacity(0.22))
+                        .frame(height: 3)
+                        .offset(y: -2)
+                        .padding(.horizontal, 4)
+                        .opacity(w > 12 ? 1 : 0)
+                )
             }
         }
         .frame(height: 10)
-        .animation(.easeOut(duration: 0.7), value: clamped)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.9)) {
+                animatedProgress = clamped
+            }
+        }
+        .onChange(of: clamped) { newVal in
+            withAnimation(.easeOut(duration: 0.7)) {
+                animatedProgress = newVal
+            }
+        }
     }
 }
 
 struct SkeletonBlock: View {
     @Environment(\.colorScheme) private var scheme
     var height: CGFloat = 90
-    @State private var pulse = false
 
     var body: some View {
         let dark = scheme == .dark
         RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .fill(dark ? Color(hex: 0x1A2642) : Color(hex: 0xE6ECF8))
-            .opacity(pulse ? 0.5 : 1.0)
+            .fill(dark ? Color(hex: 0x18233C) : Color(hex: 0xE6ECF8))
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
+            .gmShimmer(dark: dark)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
@@ -2016,8 +2584,9 @@ struct SkeletonList: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            ForEach(0..<count, id: \.self) { _ in
+            ForEach(0..<count, id: \.self) { i in
                 SkeletonBlock(height: height)
+                    .gmRise(i)
             }
         }
     }
@@ -2041,12 +2610,14 @@ struct AuthAsyncImage: View {
                 Image(uiImage: img)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else {
                 Text(fallbackText)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(GMFontLoader.shared.font(16, weight: .bold))
                     .foregroundColor(.white)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: image != nil)
         .task(id: urlString ?? "") {
             await loadImage()
         }
@@ -2098,6 +2669,7 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size / 3, style: .continuous))
+        .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 2)
     }
 }
 
@@ -2105,24 +2677,34 @@ struct SegmentedView: View {
     @Environment(\.colorScheme) private var scheme
     let options: [String]
     @Binding var selected: Int
+    @Namespace private var segNS
 
     var body: some View {
         let dark = scheme == .dark
         HStack(spacing: 4) {
             ForEach(Array(options.enumerated()), id: \.offset) { idx, title in
                 Button(action: {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    GMHaptic.selection()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
                         selected = idx
                     }
                 }) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(selected == idx ? GM.brand(dark) : GM.mute(dark))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(selected == idx ? GM.card(dark) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    ZStack {
+                        if selected == idx {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(GM.card(dark))
+                                .shadow(color: Color.black.opacity(dark ? 0.25 : 0.08), radius: 4, x: 0, y: 2)
+                                .matchedGeometryEffect(id: "seg_pill", in: segNS)
+                        }
+                        Text(title)
+                            .font(GMFontLoader.shared.font(13, weight: .bold))
+                            .foregroundColor(selected == idx ? GM.brand(dark) : GM.mute(dark))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(GMPressableStyle(scale: 0.97, haptic: false))
             }
         }
         .padding(4)
@@ -2145,13 +2727,14 @@ struct MenuGridView: View {
                     VStack(spacing: 6) {
                         TileView(icon: item.icon, tile: item.tile, size: 46)
                         Text(item.label)
-                            .font(.system(size: 11))
+                            .font(GMFontLoader.shared.font(11, weight: .medium))
                             .foregroundColor(GM.ink2(dark))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(GMPressableStyle(scale: 0.92, haptic: true))
             }
         }
     }
@@ -2172,21 +2755,28 @@ struct SubScaffold<Content: View>: View {
     var body: some View {
         let dark = scheme == .dark
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .bold))
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button(action: onBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(GM.ink(dark))
+                            .frame(width: 38, height: 38)
+                            .background(GM.bg(dark).opacity(0.7))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+
+                    Text(title)
+                        .font(GMFontLoader.shared.font(18, weight: .heavy))
                         .foregroundColor(GM.ink(dark))
-                        .frame(width: 40, height: 40)
+                        .lineLimit(1)
+                    Spacer()
                 }
-                Text(title)
-                    .font(.system(size: 18, weight: .heavy))
-                    .foregroundColor(GM.ink(dark))
-                    .lineLimit(1)
-                Spacer()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .background(GM.card(dark))
 
             ScrollView {
@@ -2201,35 +2791,82 @@ struct SubScaffold<Content: View>: View {
     }
 }
 
+private struct SuccessBurstView: View {
+    let color: Color
+    @State private var p: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(max(0, 1 - Double(p)) * 0.55), lineWidth: max(0.8, (1 - p) * 3.0))
+                .frame(width: 36 + p * 84, height: 36 + p * 84)
+
+            ForEach(0..<12, id: \.self) { i in
+                let angle = Double(i) * (Double.pi / 6.0)
+                let dist = 22.0 + Double(p) * 38.0
+                Circle()
+                    .fill(color.opacity(max(0, 1 - Double(p))))
+                    .frame(width: max(2.5, 6.5 * (1 - p * 0.5)), height: max(2.5, 6.5 * (1 - p * 0.5)))
+                    .offset(x: cos(angle) * dist, y: sin(angle) * dist)
+            }
+        }
+        .frame(width: 124, height: 124)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.0)) {
+                p = 1
+            }
+        }
+    }
+}
+
 struct ResultDialogView: View {
     @Environment(\.colorScheme) private var scheme
     let info: DialogInfo
     let onDismiss: () -> Void
+    @State private var appeared = false
+    @State private var iconScale: CGFloat = 0.0
+    @State private var shakeOffset: CGFloat = 0
 
     var body: some View {
         let dark = scheme == .dark
         let tile = info.ok ? GM.tileGreen(dark) : GM.tileRose(dark)
         ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea()
+            Color.black.opacity(appeared ? 0.52 : 0.0)
+                .ignoresSafeArea()
                 .onTapGesture { onDismiss() }
+
             VStack(spacing: 14) {
                 ZStack {
-                    Circle().fill(tile.bg)
+                    if info.ok {
+                        SuccessBurstView(color: GM.green(dark))
+                    }
+                    Circle()
+                        .fill(tile.bg.opacity(0.45))
+                        .frame(width: 92, height: 92)
+                        .scaleEffect(iconScale)
+                    Circle()
+                        .fill(tile.bg)
+                        .frame(width: 76, height: 76)
+                        .scaleEffect(iconScale)
                     Image(systemName: info.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .font(.system(size: 40))
                         .foregroundColor(tile.fg)
+                        .scaleEffect(iconScale)
                 }
-                .frame(width: 76, height: 76)
+                .frame(width: 124, height: 124)
+                .offset(x: shakeOffset)
 
                 Text(info.title)
-                    .font(.system(size: 20, weight: .heavy))
+                    .font(GMFontLoader.shared.font(20, weight: .heavy))
                     .foregroundColor(GM.ink(dark))
                     .multilineTextAlignment(.center)
+                    .gmRise(1)
 
                 Text(info.message)
-                    .font(.system(size: 14))
+                    .font(GMFontLoader.shared.font(14))
                     .foregroundColor(GM.ink2(dark))
                     .multilineTextAlignment(.center)
+                    .gmRise(2)
 
                 GButton(text: "OK", color: info.ok ? GM.green(dark) : GM.brand(dark), action: onDismiss)
                     .padding(.top, 6)
@@ -2238,7 +2875,35 @@ struct ResultDialogView: View {
             .frame(maxWidth: 340)
             .background(GM.card(dark))
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(GM.line(dark), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.28), radius: 28, x: 0, y: 14)
+            .scaleEffect(appeared ? 1.0 : 0.88)
+            .opacity(appeared ? 1.0 : 0.0)
             .padding(.horizontal, 24)
+        }
+        .onAppear {
+            GMHaptic.notify(info.ok)
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                appeared = true
+            }
+            withAnimation(.spring(response: 0.48, dampingFraction: 0.42).delay(0.05)) {
+                iconScale = 1.0
+            }
+            if !info.ok {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    let steps: [CGFloat] = [12.0, -10.0, 8.0, -5.0, 0.0]
+                    for step in steps {
+                        withAnimation(.easeInOut(duration: 0.07)) {
+                            shakeOffset = step
+                        }
+                        try? await Task.sleep(nanoseconds: 70_000_000)
+                    }
+                }
+            }
         }
     }
 }
@@ -2258,51 +2923,98 @@ struct ShareSheet: UIViewControllerRepresentable {
 struct ContentView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
+    @ObservedObject private var fontLoader = GMFontLoader.shared
+    @State private var introDone: Bool = false
 
     var body: some View {
         let dark = scheme == .dark
+        let showSplash = vm.screen == .loading || !introDone
+
         ZStack {
             GM.bg(dark).ignoresSafeArea()
 
-            switch vm.screen {
-            case .loading:
-                LoadingScreen()
-            case .offline(let message):
-                InfoScreen(
-                    icon: "icloud.slash.fill",
-                    tile: GM.tileSlate(dark),
-                    title: "Tidak ada koneksi",
-                    message: message,
-                    countdown: nil,
-                    actionLabel: "Coba lagi",
-                    onAction: { vm.start() }
-                )
-            case .maintenance(let state):
-                MaintenanceScreen(state: state, onRetry: { vm.start() })
-            case .update(let state):
-                UpdateScreen(state: state)
-            case .login:
-                AuthScreen(vm: vm)
-            case .main:
-                MainFrame(vm: vm)
+            Group {
+                if showSplash {
+                    LoadingScreen()
+                        .transition(.opacity.combined(with: .scale(scale: 1.04)))
+                } else {
+                    switch vm.screen {
+                    case .loading:
+                        LoadingScreen()
+                            .transition(.opacity)
+                    case .offline(let message):
+                        ZStack {
+                            AuroraBackground()
+                            InfoScreen(
+                                icon: "icloud.slash.fill",
+                                tile: GM.tileSlate(dark),
+                                title: "Tidak ada koneksi",
+                                message: message,
+                                countdown: nil,
+                                actionLabel: "Coba lagi",
+                                onAction: {
+                                    introDone = false
+                                    vm.start()
+                                }
+                            )
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    case .maintenance(let state):
+                        ZStack {
+                            AuroraBackground()
+                            MaintenanceScreen(state: state, onRetry: {
+                                introDone = false
+                                vm.start()
+                            })
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    case .update(let state):
+                        ZStack {
+                            AuroraBackground()
+                            UpdateScreen(state: state)
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    case .login:
+                        ZStack {
+                            AuroraBackground()
+                            AuthScreen(vm: vm)
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    case .main:
+                        MainFrame(vm: vm)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                }
             }
+            .animation(.easeInOut(duration: 0.42), value: showSplash)
+            .animation(.easeInOut(duration: 0.35), value: vm.screen)
 
             if let toast = vm.toastMessage {
                 VStack {
                     Spacer()
                     Text(toast)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(fontLoader.font(13, weight: .semibold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.82))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Color.black.opacity(0.84))
                         .clipShape(Capsule())
-                        .padding(.bottom, 84)
+                        .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 6)
+                        .padding(.bottom, 88)
                 }
-                .transition(.opacity)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
                 .allowsHitTesting(false)
             }
         }
+        .task(id: vm.screen == .loading) {
+            if !introDone {
+                try? await Task.sleep(nanoseconds: 1_700_000_000)
+                if !Task.isCancelled {
+                    introDone = true
+                }
+            }
+        }
+        .animation(.spring(response: 0.36, dampingFraction: 0.8), value: vm.toastMessage != nil)
         .sheet(isPresented: Binding(
             get: { vm.shareFileURL != nil },
             set: { if !$0 { vm.shareFileURL = nil } }
@@ -2314,25 +3026,309 @@ struct ContentView: View {
     }
 }
 
-struct LoadingScreen: View {
-    @State private var scaled = false
+struct AuroraBackground: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var shiftA = false
+    @State private var shiftB = false
 
     var body: some View {
-        ZStack {
-            GM.grad.ignoresSafeArea()
-            VStack(spacing: 10) {
-                Image(systemName: "envelope.fill")
-                    .font(.system(size: 50))
-                    .foregroundColor(.white)
-                Text("Glitch Mail")
-                    .font(.system(size: 28, weight: .heavy))
-                    .foregroundColor(.white)
+        let dark = scheme == .dark
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                GM.bg(dark)
+                Circle()
+                    .fill(Color(hex: 0x60A5FA).opacity(dark ? 0.20 : 0.13))
+                    .frame(width: w * 0.92, height: w * 0.92)
+                    .blur(radius: 48)
+                    .offset(x: shiftA ? -w * 0.24 : w * 0.18, y: shiftA ? -h * 0.34 : -h * 0.19)
+                Circle()
+                    .fill(Color(hex: 0xA78BFA).opacity(dark ? 0.18 : 0.12))
+                    .frame(width: w * 0.80, height: w * 0.80)
+                    .blur(radius: 46)
+                    .offset(x: shiftB ? w * 0.28 : -w * 0.16, y: shiftB ? h * 0.26 : h * 0.35)
+                Circle()
+                    .fill(Color(hex: 0x38BDF8).opacity(dark ? 0.13 : 0.08))
+                    .frame(width: w * 0.64, height: w * 0.64)
+                    .blur(radius: 42)
+                    .offset(x: shiftA ? w * 0.20 : -w * 0.08, y: shiftB ? -h * 0.04 : h * 0.08)
             }
-            .scaleEffect(scaled ? 1.07 : 0.94)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                    scaled = true
+            .frame(width: w, height: h)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 11.0).repeatForever(autoreverses: true)) {
+                shiftA = true
+            }
+            withAnimation(.easeInOut(duration: 14.0).repeatForever(autoreverses: true)) {
+                shiftB = true
+            }
+        }
+    }
+}
+
+struct FloatingLogoView: View {
+    @Environment(\.colorScheme) private var scheme
+    var size: CGFloat = 72
+    @State private var levitate = false
+    @State private var ringScale: CGFloat = 1.0
+    @State private var ringAlpha: Double = 0.35
+    @State private var wiggle: Double = -6
+
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.38, style: .continuous)
+                .stroke(GM.brand(dark).opacity(ringAlpha), lineWidth: 2)
+                .frame(width: size, height: size)
+                .scaleEffect(ringScale)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.33, style: .continuous)
+                    .fill(GM.grad)
+                RoundedRectangle(cornerRadius: size * 0.33, style: .continuous)
+                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                Image(systemName: "envelope.fill")
+                    .font(.system(size: size * 0.44))
+                    .foregroundColor(.white)
+                    .rotationEffect(.degrees(wiggle))
+            }
+            .frame(width: size, height: size)
+            .shadow(color: GM.heroGlow(dark), radius: levitate ? 20 : 12, x: 0, y: levitate ? 12 : 6)
+            .offset(y: levitate ? -5 : 5)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                levitate = true
+            }
+            withAnimation(.linear(duration: 1.9).repeatForever(autoreverses: false)) {
+                ringScale = 1.5
+                ringAlpha = 0.0
+            }
+            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
+                wiggle = 6
+            }
+        }
+    }
+}
+
+private struct LoadingBackdropView: View {
+    let w: CGFloat
+    let h: CGFloat
+    let t: Double
+
+    var body: some View {
+        let drift = (sin(t * (Double.pi * 2.0 / 9.0)) + 1.0) * 0.5
+        ZStack {
+            RadialGradient(
+                colors: [Color(hex: 0x2F3FB0), Color(hex: 0x161C66), Color(hex: 0x070A26)],
+                center: .center,
+                startRadius: 20,
+                endRadius: max(w, h) * 0.78
+            )
+            .ignoresSafeArea()
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0x38BDF8).opacity(0.42), Color.clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 190
+                    )
+                )
+                .frame(width: 380, height: 380)
+                .offset(x: -w * 0.28 + CGFloat(drift) * 44, y: -h * 0.28 + CGFloat(drift) * 30)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0xA855F7).opacity(0.38), Color.clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 210
+                    )
+                )
+                .frame(width: 420, height: 420)
+                .offset(x: w * 0.26 - CGFloat(drift) * 44, y: h * 0.28 - CGFloat(drift) * 30)
+
+            ForEach(0..<16, id: \.self) { i in
+                let golden = Double(i) * 0.6180339
+                let seed = golden - floor(golden)
+                let pPhase = (t * (0.14 + seed * 0.12) + seed).truncatingRemainder(dividingBy: 1.0)
+                let px = (seed - 0.5) * Double(w) * 0.92
+                let py = (0.5 - pPhase) * Double(h) * 0.96
+                let alpha = sin(pPhase * Double.pi) * 0.55
+                let dotSize = CGFloat(3.0 + (seed * 4.0))
+                Circle()
+                    .fill(Color.white.opacity(max(0, alpha)))
+                    .frame(width: dotSize, height: dotSize)
+                    .offset(x: CGFloat(px), y: CGFloat(py))
+            }
+        }
+    }
+}
+
+private struct LoadingOrbitalEmblemView: View {
+    let t: Double
+    let popped: Bool
+
+    var body: some View {
+        let corePulse = 0.85 + 0.30 * ((sin(t * (Double.pi * 2.0 / 1.8)) + 1.0) * 0.5)
+        let rotOuter = (t / 7.0) * 360.0
+        let rotInner = -(t / 5.2) * 360.0
+        let bob = sin(t * (Double.pi * 2.0 / 2.2)) * 8.0
+        let wiggle = sin(t * (Double.pi * 2.0 / 1.1)) * 7.0
+
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(hex: 0x6366F1).opacity(0.55), Color.clear],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 82
+                    )
+                )
+                .frame(width: 164, height: 164)
+                .scaleEffect(corePulse)
+
+            ZStack {
+                Circle()
+                    .stroke(
+                        Color(hex: 0x38BDF8).opacity(0.45),
+                        style: StrokeStyle(lineWidth: 2, dash: [14, 12])
+                    )
+                    .frame(width: 190, height: 190)
+
+                Circle()
+                    .fill(Color(hex: 0x7DD3FC))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: Color(hex: 0x38BDF8), radius: 6)
+                    .offset(y: -95)
+            }
+            .rotationEffect(.degrees(rotOuter))
+
+            ZStack {
+                Circle()
+                    .stroke(Color(hex: 0xA855F7).opacity(0.38), lineWidth: 1.5)
+                    .frame(width: 144, height: 144)
+
+                Circle()
+                    .fill(Color(hex: 0xF0ABFC))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: Color(hex: 0xA855F7), radius: 5)
+                    .offset(y: 72)
+            }
+            .rotationEffect(.degrees(rotInner))
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(GM.grad)
+                    .frame(width: 98, height: 98)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .stroke(Color.white.opacity(0.36), lineWidth: 1.4)
+                    )
+                Image(systemName: "envelope.fill")
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundColor(.white)
+                    .rotationEffect(.degrees(wiggle))
+            }
+            .shadow(color: Color(hex: 0x38BDF8).opacity(0.35), radius: 22, x: 0, y: 12)
+            .scaleEffect(popped ? 1.0 : 0.45)
+            .rotationEffect(.degrees(popped ? 0 : -18))
+            .offset(y: popped ? CGFloat(bob) : 14)
+        }
+        .frame(width: 196, height: 196)
+    }
+}
+
+private struct LoadingTitleView: View {
+    let popped: Bool
+    private let titleChars = Array("Glitch Mail")
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(Array(titleChars.enumerated()), id: \.offset) { idx, ch in
+                if ch == " " {
+                    Spacer().frame(width: 9)
+                } else {
+                    Text(String(ch))
+                        .font(GMFontLoader.shared.font(30, weight: .heavy))
+                        .foregroundColor(.white)
+                        .opacity(popped ? 1 : 0)
+                        .scaleEffect(popped ? 1.0 : 0.7)
+                        .offset(y: popped ? 0 : 46)
+                        .animation(
+                            .spring(response: 0.44, dampingFraction: 0.68)
+                                .delay(0.52 + Double(idx) * 0.055),
+                            value: popped
+                        )
                 }
+            }
+        }
+    }
+}
+
+struct LoadingScreen: View {
+    @State private var popped = false
+    @State private var startDate = Date()
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = max(0, tl.date.timeIntervalSince(startDate))
+            let dotCount = Int((t / 0.35).truncatingRemainder(dividingBy: 4.0))
+            let barT = (t / 1.2).truncatingRemainder(dividingBy: 1.0)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+
+                ZStack {
+                    LoadingBackdropView(w: w, h: h, t: t)
+
+                    VStack(spacing: 22) {
+                        LoadingOrbitalEmblemView(t: t, popped: popped)
+                        LoadingTitleView(popped: popped)
+
+                        VStack(spacing: 10) {
+                            Text("Menyiapkan panel" + String(repeating: ".", count: dotCount))
+                                .font(GMFontLoader.shared.font(13, weight: .semibold))
+                                .foregroundColor(Color.white.opacity(0.78))
+                                .monospacedDigit()
+
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.16))
+                                    .frame(width: 220, height: 5)
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(hex: 0x38BDF8), Color(hex: 0xA855F7), Color(hex: 0xF59E0B)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: 84, height: 5)
+                                    .offset(x: CGFloat(-84.0 + barT * 304.0))
+                            }
+                            .frame(width: 220, height: 5)
+                            .clipped()
+                            .clipShape(Capsule())
+                        }
+                        .opacity(popped ? 1 : 0)
+                    }
+                    .frame(width: w, height: h)
+                }
+            }
+        }
+        .onAppear {
+            startDate = Date()
+            withAnimation(.spring(response: 0.62, dampingFraction: 0.56)) {
+                popped = true
             }
         }
     }
@@ -2356,20 +3352,21 @@ struct InfoScreen: View {
                 VStack(spacing: 12) {
                     TileView(icon: icon, tile: tile, size: 64)
                     Text(title)
-                        .font(.system(size: 20, weight: .heavy))
+                        .font(GMFontLoader.shared.font(20, weight: .heavy))
                         .foregroundColor(GM.ink(dark))
                         .multilineTextAlignment(.center)
                     Text(message)
-                        .font(.system(size: 14))
+                        .font(GMFontLoader.shared.font(14))
                         .foregroundColor(GM.ink2(dark))
                         .multilineTextAlignment(.center)
                     if let cd = countdown {
                         VStack(spacing: 2) {
                             Text("Perkiraan selesai")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.mute(dark))
                             Text(cd)
-                                .font(.system(size: 28, weight: .heavy))
+                                .font(GMFontLoader.shared.font(28, weight: .heavy))
+                                .monospacedDigit()
                                 .foregroundColor(GM.brand(dark))
                         }
                         .padding(.top, 4)
@@ -2381,6 +3378,7 @@ struct InfoScreen: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+            .gmRise(0)
             .padding(24)
             Spacer()
         }
@@ -2446,13 +3444,26 @@ struct AuthScreen: View {
     @ObservedObject var vm: AppViewModel
 
     var body: some View {
-        switch vm.authMode {
-        case .login: LoginScreen(vm: vm)
-        case .register: RegisterScreen(vm: vm)
-        case .verify: VerifyAuthScreen(vm: vm)
-        case .forgotEmail: ForgotEmailScreen(vm: vm)
-        case .forgotReset: ForgotResetScreen(vm: vm)
+        Group {
+            switch vm.authMode {
+            case .login:
+                LoginScreen(vm: vm)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            case .register:
+                RegisterScreen(vm: vm)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+            case .verify:
+                VerifyAuthScreen(vm: vm)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+            case .forgotEmail:
+                ForgotEmailScreen(vm: vm)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+            case .forgotReset:
+                ForgotResetScreen(vm: vm)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+            }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.85), value: vm.authMode)
     }
 }
 
@@ -2473,28 +3484,27 @@ struct AuthShell<Content: View>: View {
         ScrollView {
             VStack(spacing: 14) {
                 Spacer(minLength: 24)
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(GM.grad)
-                    Image(systemName: "envelope.fill")
-                        .font(.system(size: 32))
-                        .foregroundColor(.white)
-                }
-                .frame(width: 72, height: 72)
+                FloatingLogoView(size: 72)
+                    .gmRise(0)
 
-                Text(title)
-                    .font(.system(size: 22, weight: .heavy))
-                    .foregroundColor(GM.ink(dark))
-                    .multilineTextAlignment(.center)
-                Text(lead)
-                    .font(.system(size: 14))
-                    .foregroundColor(GM.mute(dark))
-                    .multilineTextAlignment(.center)
+                VStack(spacing: 4) {
+                    Text(title)
+                        .font(GMFontLoader.shared.font(22, weight: .heavy))
+                        .foregroundColor(GM.ink(dark))
+                        .multilineTextAlignment(.center)
+                    Text(lead)
+                        .font(GMFontLoader.shared.font(14))
+                        .foregroundColor(GM.mute(dark))
+                        .multilineTextAlignment(.center)
+                }
+                .gmRise(1)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 12) {
                         content
                     }
                 }
+                .gmRise(2)
                 .padding(.top, 8)
             }
             .padding(24)
@@ -2505,6 +3515,7 @@ struct AuthShell<Content: View>: View {
 struct AuthMessagesView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
+    @State private var shakeX: CGFloat = 0
 
     var body: some View {
         let dark = scheme == .dark
@@ -2514,8 +3525,23 @@ struct AuthMessagesView: View {
             }
             if let err = vm.loginError, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 13))
+                    .font(GMFontLoader.shared.font(13, weight: .medium))
                     .foregroundColor(GM.rose(dark))
+                    .offset(x: shakeX)
+                    .onAppear { triggerShake() }
+                    .onChange(of: err) { _ in triggerShake() }
+            }
+        }
+    }
+
+    private func triggerShake() {
+        Task { @MainActor in
+            let steps: [CGFloat] = [10.0, -9.0, 7.0, -4.0, 0.0]
+            for step in steps {
+                withAnimation(.easeInOut(duration: 0.06)) {
+                    shakeX = step
+                }
+                try? await Task.sleep(nanoseconds: 60_000_000)
             }
         }
     }
@@ -2533,7 +3559,7 @@ struct GoogleAuthButton: View {
                 HStack {
                     Rectangle().fill(GM.line(dark)).frame(height: 1)
                     Text("atau")
-                        .font(.system(size: 12))
+                        .font(GMFontLoader.shared.font(12))
                         .foregroundColor(GM.mute(dark))
                         .padding(.horizontal, 6)
                     Rectangle().fill(GM.line(dark)).frame(height: 1)
@@ -2548,17 +3574,19 @@ struct GoogleAuthButton: View {
                         }
                         .frame(width: 24, height: 24)
                         Text(label)
-                            .font(.system(size: 15, weight: .bold))
+                            .font(GMFontLoader.shared.font(15, weight: .bold))
                             .foregroundColor(GM.ink(dark))
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
+                    .background(GM.card(dark).opacity(dark ? 0.6 : 0.9))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .stroke(GM.line(dark), lineWidth: 1)
                     )
                 }
+                .buttonStyle(GMPressableStyle(scale: 0.965, haptic: true))
                 .disabled(vm.loginBusy)
             }
         }
@@ -2582,20 +3610,18 @@ struct LoginScreen: View {
         ScrollView {
             VStack(spacing: 14) {
                 Spacer(minLength: 24)
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(GM.grad)
-                    Image(systemName: "envelope.fill")
-                        .font(.system(size: 32))
-                        .foregroundColor(.white)
-                }
-                .frame(width: 72, height: 72)
+                FloatingLogoView(size: 72)
+                    .gmRise(0)
 
-                Text("Selamat datang kembali")
-                    .font(.system(size: 22, weight: .heavy))
-                    .foregroundColor(GM.ink(dark))
-                Text("Masuk ke panel untuk melanjutkan.")
-                    .font(.system(size: 14))
-                    .foregroundColor(GM.mute(dark))
+                VStack(spacing: 4) {
+                    Text("Selamat datang kembali")
+                        .font(GMFontLoader.shared.font(22, weight: .heavy))
+                        .foregroundColor(GM.ink(dark))
+                    Text("Masuk ke panel untuk melanjutkan.")
+                        .font(GMFontLoader.shared.font(14))
+                        .foregroundColor(GM.mute(dark))
+                }
+                .gmRise(1)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -2610,7 +3636,7 @@ struct LoginScreen: View {
                             HStack {
                                 Spacer()
                                 Button("Lupa password?") { vm.setAuthMode(.forgotEmail) }
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(GMFontLoader.shared.font(13, weight: .semibold))
                                     .foregroundColor(GM.brand(dark))
                             }
                         }
@@ -2645,14 +3671,16 @@ struct LoginScreen: View {
                         }
                     }
                 }
+                .gmRise(2)
                 .padding(.top, 8)
 
                 Button("Belum punya akun? Daftar") {
                     vm.setAuthMode(.register)
                 }
-                .font(.system(size: 14, weight: .semibold))
+                .font(GMFontLoader.shared.font(14, weight: .semibold))
                 .foregroundColor(GM.brand(dark))
                 .padding(.top, 4)
+                .gmRise(3)
             }
             .padding(24)
         }
@@ -2835,27 +3863,74 @@ struct MainFrame: View {
 
     var body: some View {
         let dark = scheme == .dark
+        let topRoute = vm.stack.last
+        let hasRoute = topRoute != nil
         ZStack {
-            if let route = vm.stack.last {
+            TabsFrame(vm: vm)
+                .scaleEffect(hasRoute ? 0.965 : 1.0)
+                .opacity(hasRoute ? 0.65 : 1.0)
+                .accessibilityHidden(hasRoute)
+
+            if let route = topRoute {
                 RouteScreen(vm: vm, route: route)
-                    .transition(.move(edge: .trailing))
-            } else {
-                TabsFrame(vm: vm)
+                    .id(route)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .trailing).combined(with: .opacity)
+                    ))
+                    .zIndex(1)
+            }
+
+            let chatObj = vm.home?.optObj("chat")
+            let chatOn = chatObj?.optBool("on") == true
+            let chatMaint = chatObj?.optBool("maint") == true
+            if !vm.isStaff && chatOn && topRoute != .memberChat && topRoute != .storBulk {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button(action: {
+                            GMHaptic.light()
+                            vm.open(.memberChat)
+                        }) {
+                            ZStack {
+                                Circle()
+                                    .fill(chatMaint ? AnyShapeStyle(GM.mute(dark)) : AnyShapeStyle(GM.grad))
+                                Circle()
+                                    .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                                Image(systemName: "bubble.left.and.bubble.right.fill")
+                                    .font(.system(size: 21, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            .frame(width: 54, height: 54)
+                            .shadow(color: (chatMaint ? GM.mute(dark) : GM.brand(dark)).opacity(0.36), radius: 12, x: 0, y: 6)
+                        }
+                        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+                        .padding(.trailing, 16)
+                        .padding(.bottom, hasRoute ? 24 : 88)
+                    }
+                }
+                .transition(.scale.combined(with: .opacity))
+                .zIndex(2)
             }
 
             if vm.busy {
                 VStack {
-                    ProgressView()
-                        .progressViewStyle(LinearProgressViewStyle(tint: GM.brand(dark)))
+                    TopProgressView(dark: dark)
                     Spacer()
                 }
                 .allowsHitTesting(false)
+                .zIndex(2)
             }
 
             if let info = vm.dialog {
                 ResultDialogView(info: info) { vm.dismissDialog() }
+                    .transition(.opacity)
+                    .zIndex(3)
             }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.stack.last)
+        .animation(.easeOut(duration: 0.2), value: vm.dialog != nil)
         .alert("Ajak Teman, Dapat Bonus ✨", isPresented: Binding(
             get: { vm.welcomeVisible },
             set: { if !$0 { vm.dismissWelcome() } }
@@ -2912,22 +3987,44 @@ struct RouteScreen: View {
 struct TabsFrame: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
+    @State private var prevTab: Int = 0
 
     var body: some View {
         let dark = scheme == .dark
+        let forward = vm.tab >= prevTab
+        let tabTransition = AnyTransition.asymmetric(
+            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)
+        )
         VStack(spacing: 0) {
             TopBar(vm: vm)
-            Group {
+            ZStack {
                 switch vm.tab {
-                case 0: HomeScreen(vm: vm)
-                case 1: HistoryScreen(vm: vm)
-                case 2: StorScreen(vm: vm)
-                case 3: WalletScreen(vm: vm)
-                default: ProfileScreen(vm: vm)
+                case 0:
+                    HomeScreen(vm: vm)
+                        .transition(tabTransition)
+                case 1:
+                    HistoryScreen(vm: vm)
+                        .transition(tabTransition)
+                case 2:
+                    StorScreen(vm: vm)
+                        .transition(tabTransition)
+                case 3:
+                    WalletScreen(vm: vm)
+                        .transition(tabTransition)
+                default:
+                    ProfileScreen(vm: vm)
+                        .transition(tabTransition)
                 }
             }
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: vm.tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            BottomBar(tab: vm.tab) { vm.selectTab($0) }
+
+            BottomBar(tab: vm.tab) { newTab in
+                prevTab = vm.tab
+                GMHaptic.selection()
+                vm.selectTab(newTab)
+            }
         }
         .background(GM.bg(dark).ignoresSafeArea())
     }
@@ -2944,14 +4041,17 @@ struct TopBar: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous).fill(GM.grad)
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Color.white.opacity(0.25), lineWidth: 1)
                 Image(systemName: "envelope.fill")
                     .font(.system(size: 16))
                     .foregroundColor(.white)
             }
             .frame(width: 38, height: 38)
+            .shadow(color: GM.heroGlow(dark), radius: 8, x: 0, y: 4)
 
             Text("Glitch Mail")
-                .font(.system(size: 18, weight: .heavy))
+                .font(GMFontLoader.shared.font(18, weight: .heavy))
                 .foregroundColor(GM.ink(dark))
 
             Spacer()
@@ -2966,39 +4066,29 @@ struct TopBar: View {
                         if vm.staffBadge > 0 {
                             Text("\(min(99, vm.staffBadge))")
                                 .font(.system(size: 10, weight: .bold))
+                                .monospacedDigit()
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(GM.rose(dark))
                                 .clipShape(Capsule())
                                 .offset(x: 4, y: -2)
+                                .transition(.scale.combined(with: .opacity))
                         }
                     }
                 }
+                .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+                .animation(.spring(response: 0.3, dampingFraction: 0.6), value: vm.staffBadge)
             }
 
-            Button(action: { vm.open(.notifs) }) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(GM.ink2(dark))
-                        .frame(width: 36, height: 36)
-                    if vm.unread > 0 {
-                        Text("\(min(99, vm.unread))")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(GM.rose(dark))
-                            .clipShape(Capsule())
-                            .offset(x: 4, y: -2)
-                    }
-                }
+            TopBellButton(unread: vm.unread) {
+                vm.open(.notifs)
             }
 
             Button(action: { vm.selectTab(4) }) {
                 AvatarView(name: name, url: avatar, token: vm.authToken(), size: 38)
             }
+            .buttonStyle(GMPressableStyle(scale: 0.92, haptic: true))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -3006,35 +4096,124 @@ struct TopBar: View {
     }
 }
 
+private struct TopBellButton: View {
+    @Environment(\.colorScheme) private var scheme
+    let unread: Int
+    let action: () -> Void
+    @State private var angle: Double = 0
+
+    var body: some View {
+        let dark = scheme == .dark
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "bell.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(unread > 0 ? GM.brand(dark) : GM.ink2(dark))
+                    .rotationEffect(.degrees(angle), anchor: .top)
+                    .frame(width: 36, height: 36)
+                if unread > 0 {
+                    Text("\(min(99, unread))")
+                        .font(.system(size: 10, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(GM.rose(dark))
+                        .clipShape(Capsule())
+                        .offset(x: 4, y: -2)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+        }
+        .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: unread)
+        .task(id: unread > 0) {
+            guard unread > 0 else {
+                angle = 0
+                return
+            }
+            while !Task.isCancelled {
+                for deg in [14.0, -12.0, 9.0, -6.0, 0.0] {
+                    withAnimation(.easeInOut(duration: 0.09)) { angle = deg }
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 2_600_000_000)
+            }
+        }
+    }
+}
+
 struct BottomBar: View {
     @Environment(\.colorScheme) private var scheme
     let tab: Int
     let onSelect: (Int) -> Void
+    @Namespace private var navNS
 
     var body: some View {
         let dark = scheme == .dark
         ZStack(alignment: .top) {
-            HStack(spacing: 0) {
-                NavItemView(icon: "house.fill", label: "Beranda", selected: tab == 0) { onSelect(0) }
-                NavItemView(icon: "clock.arrow.circlepath", label: "Riwayat", selected: tab == 1) { onSelect(1) }
-                VStack {
-                    Spacer()
-                    Text("Stor")
-                        .font(.system(size: 11, weight: tab == 2 ? .bold : .medium))
-                        .foregroundColor(tab == 2 ? GM.brand(dark) : GM.mute(dark))
-                        .padding(.bottom, 8)
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(GM.line(dark).opacity(0.65))
+                    .frame(height: 1)
+
+                HStack(spacing: 0) {
+                    NavItemView(icon: "house.fill", label: "Beranda", selected: tab == 0, ns: navNS) { onSelect(0) }
+                    NavItemView(icon: "clock.arrow.circlepath", label: "Riwayat", selected: tab == 1, ns: navNS) { onSelect(1) }
+                    VStack {
+                        Spacer()
+                        Text("Stor")
+                            .font(GMFontLoader.shared.font(11, weight: tab == 2 ? .bold : .medium))
+                            .foregroundColor(tab == 2 ? GM.brand(dark) : GM.mute(dark))
+                            .padding(.bottom, 8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onSelect(2) }
+                    NavItemView(icon: "wallet.pass.fill", label: "Dompet", selected: tab == 3, ns: navNS) { onSelect(3) }
+                    NavItemView(icon: "person.fill", label: "Saya", selected: tab == 4, ns: navNS) { onSelect(4) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { onSelect(2) }
-                NavItemView(icon: "wallet.pass.fill", label: "Dompet", selected: tab == 3) { onSelect(3) }
-                NavItemView(icon: "person.fill", label: "Saya", selected: tab == 4) { onSelect(4) }
+                .frame(height: 66)
             }
-            .frame(height: 66)
-            .background(GM.card(dark).shadow(color: Color.black.opacity(dark ? 0.35 : 0.08), radius: 10, y: -2))
+            .background(.ultraThinMaterial)
+            .background(GM.card(dark).opacity(dark ? 0.78 : 0.86))
+            .shadow(color: Color.black.opacity(dark ? 0.36 : 0.08), radius: 14, y: -3)
 
             StorFloatingButton(selected: tab == 2) { onSelect(2) }
                 .offset(y: -22)
+        }
+    }
+}
+
+private struct TopProgressView: View {
+    let dark: Bool
+    @State private var xPhase: CGFloat = -0.42
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 100)
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(GM.line(dark).opacity(0.45))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: 0x38BDF8), Color(hex: 0x6366F1), Color(hex: 0xA855F7)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: w * 0.42)
+                    .offset(x: xPhase * w)
+            }
+        }
+        .frame(height: 3)
+        .clipped()
+        .onAppear {
+            xPhase = -0.42
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) {
+                xPhase = 1.02
+            }
         }
     }
 }
@@ -3044,6 +4223,7 @@ private struct NavItemView: View {
     let icon: String
     let label: String
     let selected: Bool
+    let ns: Namespace.ID
     let action: () -> Void
 
     var body: some View {
@@ -3051,19 +4231,36 @@ private struct NavItemView: View {
         let color = selected ? GM.brand(dark) : GM.mute(dark)
         Button(action: action) {
             VStack(spacing: 3) {
-                Capsule()
-                    .fill(GM.brand(dark))
-                    .frame(width: selected ? 22 : 0, height: 3)
-                Image(systemName: icon)
-                    .font(.system(size: 20))
-                    .foregroundColor(color)
+                ZStack {
+                    if selected {
+                        Capsule()
+                            .fill(GM.brand(dark))
+                            .frame(width: 22, height: 3)
+                            .matchedGeometryEffect(id: "nav_pill", in: ns)
+                    } else {
+                        Color.clear.frame(width: 22, height: 3)
+                    }
+                }
+                ZStack {
+                    Capsule()
+                        .fill(GM.brand(dark).opacity(selected ? 0.13 : 0.0))
+                        .frame(width: selected ? 50 : 0, height: 30)
+                    Image(systemName: icon)
+                        .font(.system(size: 19))
+                        .foregroundColor(color)
+                        .scaleEffect(selected ? 1.18 : 1.0)
+                        .offset(y: selected ? -1 : 0)
+                }
+                .frame(height: 30)
                 Text(label)
-                    .font(.system(size: 11, weight: selected ? .bold : .medium))
+                    .font(GMFontLoader.shared.font(11, weight: selected ? .bold : .medium))
                     .foregroundColor(color)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.spring(response: 0.34, dampingFraction: 0.56), value: selected)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.90, haptic: false))
     }
 }
 
@@ -3072,6 +4269,7 @@ private struct StorFloatingButton: View {
     let selected: Bool
     let action: () -> Void
     @State private var pulse = false
+    @State private var flyOffset: CGFloat = 0
 
     var body: some View {
         let dark = scheme == .dark
@@ -3079,8 +4277,8 @@ private struct StorFloatingButton: View {
             Circle()
                 .fill(GM.brand(dark))
                 .frame(width: 56, height: 56)
-                .scaleEffect(pulse && !selected ? 1.35 : 1.0)
-                .opacity(pulse && !selected ? 0.0 : (selected ? 0.0 : 0.35))
+                .scaleEffect(pulse && !selected ? 1.42 : 1.0)
+                .opacity(pulse && !selected ? 0.0 : (selected ? 0.0 : 0.38))
                 .onAppear {
                     withAnimation(.easeOut(duration: 1.5).repeatForever(autoreverses: false)) {
                         pulse = true
@@ -3093,12 +4291,30 @@ private struct StorFloatingButton: View {
                     Circle()
                         .fill(GM.grad)
                         .padding(3)
+                    Circle()
+                        .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                        .padding(3)
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 21, weight: .bold))
                         .foregroundColor(.white)
+                        .rotationEffect(.degrees(selected ? -14 : 0))
+                        .offset(x: flyOffset, y: -flyOffset)
                 }
-                .frame(width: 56, height: 56)
-                .shadow(color: GM.brand(dark).opacity(0.35), radius: 8, y: 4)
+                .frame(width: 58, height: 58)
+                .scaleEffect(selected ? 1.06 : 1.0)
+                .shadow(color: GM.brand(dark).opacity(selected ? 0.48 : 0.34), radius: selected ? 14 : 9, y: 5)
+            }
+            .buttonStyle(GMPressableStyle(scale: 0.90, haptic: true))
+            .animation(.spring(response: 0.3, dampingFraction: 0.55), value: selected)
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_800_000_000)
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { flyOffset = 6 }
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.65)) { flyOffset = -2 }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { flyOffset = 0 }
+                }
             }
         }
     }
@@ -3118,6 +4334,7 @@ struct HomeScreen: View {
                 if let h = vm.home {
                     if let em = h.str("emergency"), !em.isEmpty {
                         NoticeView(text: em, tile: GM.tileRose(dark), icon: "exclamationmark.triangle.fill")
+                            .gmRise(0)
                     }
                     if let mt = h.optObj("maintenance") {
                         NoticeView(
@@ -3125,14 +4342,18 @@ struct HomeScreen: View {
                             tile: GM.tileAmber(dark),
                             icon: "wrench.and.screwdriver.fill"
                         )
+                        .gmRise(0)
                     }
 
                     HomeBannersView(items: h.objs("announcements"))
+                        .gmRise(0)
 
                     HomeBalanceCard(vm: vm, h: h, hideBalance: $hideBalance)
+                        .gmRise(1)
 
                     if vm.isStaff {
                         StaffCardView(vm: vm)
+                            .gmRise(2)
                     }
 
                     if let pr = h.optObj("promo") {
@@ -3141,14 +4362,15 @@ struct HomeScreen: View {
                                 TileView(icon: "flame.fill", tile: GM.tileAmber(dark))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pr.optString("title"))
-                                        .font(.system(size: 15, weight: .bold))
+                                        .font(GMFontLoader.shared.font(15, weight: .bold))
                                         .foregroundColor(GM.ink(dark))
                                     Text("Harga setoran +\(pr.optInt("pct"))% · berakhir \(pr.optString("ends_at"))")
-                                        .font(.system(size: 12))
+                                        .font(GMFontLoader.shared.font(12))
                                         .foregroundColor(GM.mute(dark))
                                 }
                             }
                         }
+                        .gmRise(2)
                     }
 
                     if let lv = h.optObj("level") {
@@ -3156,21 +4378,55 @@ struct HomeScreen: View {
                         let nextAt = lv.isNull("next_at") ? 0 : lv.optInt("next_at")
                         GCard {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Level \(lv.optString("name"))")
-                                    .font(.system(size: 16, weight: .heavy))
-                                    .foregroundColor(GM.brand(dark))
+                                HStack {
+                                    Text("Level \(lv.optString("name"))")
+                                        .font(GMFontLoader.shared.font(16, weight: .heavy))
+                                        .foregroundColor(GM.brand(dark))
+                                    Spacer()
+                                    if lv.optInt("pct") > 0 {
+                                        Text("+\(lv.optInt("pct"))%")
+                                            .font(GMFontLoader.shared.font(11, weight: .bold))
+                                            .foregroundColor(GM.tileBlue(dark).fg)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(GM.tileBlue(dark).bg)
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 Text("\(count) setoran disetujui" + (lv.optInt("pct") > 0 ? " · harga +\(lv.optInt("pct"))%" : ""))
-                                    .font(.system(size: 13))
+                                    .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.mute(dark))
                                 if nextAt > 0, !lv.isNull("next_name") {
                                     AnimBar(progress: Double(count) / Double(nextAt))
                                         .padding(.top, 4)
                                     Text("\(max(0, nextAt - count)) setoran lagi menuju \(lv.optString("next_name"))")
-                                        .font(.system(size: 12))
+                                        .font(GMFontLoader.shared.font(12))
                                         .foregroundColor(GM.mute(dark))
                                 }
                             }
                         }
+                        .gmRise(3)
+                    }
+
+                    if let rf = h.optObj("referral") {
+                        GCard {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Saldo referral")
+                                    .font(GMFontLoader.shared.font(12))
+                                    .foregroundColor(GM.mute(dark))
+                                AnimatedCurrencyText(target: rf.optInt64("balance"))
+                                    .font(GMFontLoader.shared.font(26, weight: .heavy))
+                                    .foregroundColor(GM.ink(dark))
+                                Text("\(rf.optInt("paid")) dari \(rf.optInt("friends")) teman sudah bonus")
+                                    .font(GMFontLoader.shared.font(13))
+                                    .foregroundColor(GM.mute(dark))
+                                GButton(text: "Lihat Referral", color: GM.tileViolet(dark).fg) {
+                                    vm.open(.referral)
+                                }
+                                .padding(.top, 6)
+                            }
+                        }
+                        .gmRise(4)
                     }
 
                     GCard {
@@ -3191,6 +4447,7 @@ struct HomeScreen: View {
                         ]
                         MenuGridView(items: baseItems + chatItems)
                     }
+                    .gmRise(4)
 
                     GCard {
                         VStack(spacing: 12) {
@@ -3199,10 +4456,11 @@ struct HomeScreen: View {
                             HomeInfoRow(icon: "wallet.pass.fill", tile: GM.tileViolet(dark), text: "Minimal penarikan \(formatRp(h.optInt64("min_withdraw"))).")
                         }
                     }
+                    .gmRise(5)
                 } else {
-                    SkeletonBlock(height: 170)
-                    SkeletonBlock(height: 90)
-                    SkeletonBlock(height: 160)
+                    SkeletonBlock(height: 170).gmRise(0)
+                    SkeletonBlock(height: 90).gmRise(1)
+                    SkeletonBlock(height: 160).gmRise(2)
                 }
             }
             .padding(.horizontal, 16)
@@ -3221,7 +4479,7 @@ private struct HomeInfoRow: View {
         HStack(spacing: 12) {
             TileView(icon: icon, tile: tile, size: 40)
             Text(text)
-                .font(.system(size: 13))
+                .font(GMFontLoader.shared.font(13))
                 .foregroundColor(GM.ink2(scheme == .dark))
             Spacer(minLength: 0)
         }
@@ -3239,58 +4497,72 @@ private struct HomeBannersView: View {
             VStack(spacing: 8) {
                 TabView(selection: $pageIndex) {
                     ForEach(Array(items.enumerated()), id: \.offset) { idx, x in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(Color.white.opacity(0.2))
-                                    Image(systemName: "megaphone.fill")
-                                        .foregroundColor(.white)
-                                }
-                                .frame(width: 40, height: 40)
+                        ZStack(alignment: .topLeading) {
+                            Circle()
+                                .fill(Color.white.opacity(0.09))
+                                .frame(width: 150, height: 150)
+                                .offset(x: 210, y: -55)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(x.optString("title"))
-                                        .font(.system(size: 15, weight: .heavy))
-                                        .foregroundColor(.white)
-                                    Text(x.optString("message"))
-                                        .font(.system(size: 13))
-                                        .foregroundColor(.white.opacity(0.9))
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color.white.opacity(0.22))
+                                        Image(systemName: "megaphone.fill")
+                                            .foregroundColor(.white)
+                                    }
+                                    .frame(width: 40, height: 40)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(x.optString("title"))
+                                            .font(GMFontLoader.shared.font(15, weight: .heavy))
+                                            .foregroundColor(.white)
+                                        Text(x.optString("message"))
+                                            .font(GMFontLoader.shared.font(13))
+                                            .foregroundColor(.white.opacity(0.9))
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
-                            }
-                            let url = x.optString("button_url")
-                            let label = x.optString("button_text")
-                            if !url.isEmpty && !label.isEmpty {
-                                Button(action: {
-                                    if let u = URL(string: url) { UIApplication.shared.open(u) }
-                                }) {
-                                    Text(label)
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(GM.brand(dark))
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 9)
-                                        .background(GM.card(dark))
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                let url = x.optString("button_url")
+                                let label = x.optString("button_text")
+                                if !url.isEmpty && !label.isEmpty {
+                                    Button(action: {
+                                        if let u = URL(string: url) { UIApplication.shared.open(u) }
+                                    }) {
+                                        Text(label)
+                                            .font(GMFontLoader.shared.font(13, weight: .bold))
+                                            .foregroundColor(GM.brand(dark))
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 9)
+                                            .background(GM.card(dark))
+                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    }
+                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                                 }
                             }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(GM.grad)
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                        )
                         .tag(idx)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 145)
+                .frame(height: 148)
+                .shadow(color: GM.heroGlow(dark), radius: 14, x: 0, y: 7)
 
                 if items.count > 1 {
                     HStack(spacing: 6) {
                         ForEach(0..<items.count, id: \.self) { i in
                             Capsule()
                                 .fill(i == pageIndex ? GM.brand(dark) : GM.line(dark))
-                                .frame(width: i == pageIndex ? 18 : 7, height: 7)
+                                .frame(width: i == pageIndex ? 20 : 7, height: 7)
+                                .animation(.spring(response: 0.34, dampingFraction: 0.72), value: pageIndex)
                         }
                     }
                 }
@@ -3299,7 +4571,7 @@ private struct HomeBannersView: View {
                 guard items.count > 1 else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
-                    withAnimation {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
                         pageIndex = (pageIndex + 1) % items.count
                     }
                 }
@@ -3309,11 +4581,14 @@ private struct HomeBannersView: View {
 }
 
 private struct HomeBalanceCard: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
     let h: JObj
     @Binding var hideBalance: Bool
+    @State private var refreshRotation: Double = 0
 
     var body: some View {
+        let dark = scheme == .dark
         let name = h.optObj("user")?.optString("name") ?? ""
         let balance = h.optInt64("balance")
         ZStack {
@@ -3322,7 +4597,7 @@ private struct HomeBalanceCard: View {
                 .overlay(
                     ZStack {
                         Circle()
-                            .fill(Color.white.opacity(0.10))
+                            .fill(Color.white.opacity(0.11))
                             .frame(width: 240, height: 240)
                             .offset(x: 130, y: -90)
                         Circle()
@@ -3332,36 +4607,65 @@ private struct HomeBalanceCard: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Halo, \(name.isEmpty ? "..." : name)")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(GMFontLoader.shared.font(16, weight: .bold))
                         .foregroundColor(.white)
                     Spacer()
-                    Button(action: { vm.refreshHome() }) {
+                    Button(action: {
+                        GMHaptic.light()
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) {
+                            refreshRotation += 360
+                        }
+                        vm.refreshHome()
+                    }) {
                         Image(systemName: "arrow.clockwise")
                             .foregroundColor(.white)
-                            .padding(6)
+                            .rotationEffect(.degrees(refreshRotation))
+                            .padding(7)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
                     }
+                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
                 }
 
                 Text("Saldo tersedia")
-                    .font(.system(size: 13))
+                    .font(GMFontLoader.shared.font(13))
                     .foregroundColor(.white.opacity(0.85))
 
                 HStack {
-                    Text(hideBalance ? "Rp ••••••" : formatRp(balance))
-                        .font(.system(size: 32, weight: .heavy))
+                    AnimatedCurrencyText(target: balance, masked: hideBalance)
+                        .font(GMFontLoader.shared.font(32, weight: .heavy))
                         .foregroundColor(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Spacer()
-                    Button(action: { hideBalance.toggle() }) {
+                    Button(action: {
+                        GMHaptic.selection()
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            hideBalance.toggle()
+                        }
+                    }) {
                         Image(systemName: hideBalance ? "eye.slash.fill" : "eye.fill")
                             .foregroundColor(.white)
-                            .padding(6)
+                            .padding(7)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
                     }
+                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: false))
                 }
 
                 HStack(spacing: 8) {
@@ -3372,8 +4676,9 @@ private struct HomeBalanceCard: View {
                 }
                 .padding(.top, 10)
             }
-            .padding(16)
+            .padding(18)
         }
+        .shadow(color: GM.heroGlow(dark), radius: 18, x: 0, y: 10)
     }
 }
 
@@ -3388,18 +4693,21 @@ private struct HomeQuickAction: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 17, style: .continuous)
                         .fill(Color.white.opacity(0.2))
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .stroke(Color.white.opacity(0.24), lineWidth: 1)
                     Image(systemName: icon)
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(.white)
                 }
                 .frame(width: 50, height: 50)
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(GMFontLoader.shared.font(11, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.91, haptic: true))
     }
 }
 
@@ -3421,7 +4729,7 @@ struct SubmissionRowView: View {
                     .foregroundColor(GM.ink(dark))
                     .lineLimit(1)
                 Text(time)
-                    .font(.system(size: 11))
+                    .font(GMFontLoader.shared.font(11))
                     .foregroundColor(GM.mute(dark))
             }
             Spacer()
@@ -3443,6 +4751,7 @@ struct StorScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HeroView(icon: "paperplane.fill", title: "Stor Gmail", sub: "Kirim pengajuan, tunggu di-ACC, saldo langsung bertambah.", tile: GM.tileBlue(dark))
+                    .gmRise(0)
 
                 if let d = d {
                     let emergency = d.str("emergency")
@@ -3452,6 +4761,7 @@ struct StorScreen: View {
 
                     if let em = emergency {
                         NoticeView(text: em, tile: GM.tileRose(dark), icon: "exclamationmark.triangle.fill")
+                            .gmRise(1)
                     }
                     if let mt = mt {
                         NoticeView(
@@ -3459,9 +4769,11 @@ struct StorScreen: View {
                             tile: GM.tileAmber(dark),
                             icon: "wrench.and.screwdriver.fill"
                         )
+                        .gmRise(1)
                     }
                     if let bl = blocked {
                         NoticeView(text: "Batas setoran tercapai. \(bl)", tile: GM.tileRose(dark), icon: "lock.fill")
+                            .gmRise(1)
                     }
 
                     let quotaRows = d.objs("quota")
@@ -3474,11 +4786,12 @@ struct StorScreen: View {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Text(r.optString("label"))
-                                            .font(.system(size: 13))
+                                            .font(GMFontLoader.shared.font(13))
                                             .foregroundColor(GM.ink2(dark))
                                         Spacer()
                                         Text("\(used) / \(limit)")
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(GMFontLoader.shared.font(13, weight: .bold))
+                                            .monospacedDigit()
                                             .foregroundColor(GM.ink(dark))
                                     }
                                     AnimBar(
@@ -3486,12 +4799,13 @@ struct StorScreen: View {
                                         colors: used >= limit ? [GM.rose(dark), GM.rose(dark)] : nil
                                     )
                                     Text("Reset \(r.optString("reset"))")
-                                        .font(.system(size: 11))
+                                        .font(GMFontLoader.shared.font(11))
                                         .foregroundColor(GM.mute(dark))
                                 }
                                 .padding(.top, 12)
                             }
                         }
+                        .gmRise(2)
                     }
 
                     if !locked {
@@ -3501,7 +4815,7 @@ struct StorScreen: View {
                                     SectionTitle(text: "Form Setoran")
                                     Spacer()
                                     Text("\(formatRp(d.optInt64("price"))) / setoran")
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(GMFontLoader.shared.font(11, weight: .bold))
                                         .foregroundColor(GM.tileGreen(dark).fg)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 4)
@@ -3521,9 +4835,9 @@ struct StorScreen: View {
                                     icon: "envelope.fill",
                                     keyboard: .emailAddress
                                 )
-                                GField(text: $secret, label: "Password setoran", icon: "lock.fill", secure: false, showToggle: false)
+                                GField(text: $secret, label: "Password setoran", icon: "lock.fill", secure: true, showToggle: true, startRevealed: true)
                                 Text("Password terlihat saat diketik dan dapat dilihat Owner, Admin, dan Reseller untuk verifikasi. Minimal 8 karakter.")
-                                    .font(.system(size: 12))
+                                    .font(GMFontLoader.shared.font(12))
                                     .foregroundColor(GM.mute(dark))
                                 GButton(
                                     text: "Kirim Pengajuan",
@@ -3541,12 +4855,14 @@ struct StorScreen: View {
                                 }
                             }
                         }
+                        .gmRise(3)
                     }
 
                     if d.isNull("bulk_maintenance") {
                         GhostButton(text: "Setor banyak sekaligus", color: GM.brand(dark)) {
                             vm.open(.storBulk)
                         }
+                        .gmRise(4)
                     }
 
                     GCard {
@@ -3557,15 +4873,17 @@ struct StorScreen: View {
                             EmptyStateView(icon: "envelope.fill", text: "Belum ada setoran. Pengajuan pertamamu akan muncul di sini.")
                         } else {
                             VStack(spacing: 10) {
-                                ForEach(Array(recent.enumerated()), id: \.offset) { _, r in
+                                ForEach(Array(recent.enumerated()), id: \.offset) { idx, r in
                                     SubmissionRowView(email: r.optString("email"), time: r.optString("time"), status: r.optString("status"))
+                                        .gmRise(min(idx, 5))
                                 }
                             }
                         }
                     }
+                    .gmRise(5)
                 } else {
-                    SkeletonBlock(height: 120)
-                    SkeletonBlock(height: 300)
+                    SkeletonBlock(height: 120).gmRise(1)
+                    SkeletonBlock(height: 300).gmRise(2)
                 }
             }
             .padding(.horizontal, 16)
@@ -3588,9 +4906,11 @@ struct StorBulkScreen: View {
 
         SubScaffold(title: "Setor Massal", onBack: onBack) {
             HeroView(icon: "square.stack.3d.up.fill", title: "Setor Massal", sub: "Tempel banyak email sekaligus, satu baris satu akun.", tile: GM.tileBlue(dark))
+                .gmRise(0)
 
             if let mt = mt {
                 NoticeView(text: "\(mt.optString("title")). \(mt.optString("message"))", tile: GM.tileAmber(dark), icon: "wrench.and.screwdriver.fill")
+                    .gmRise(1)
             }
 
             if let report = vm.bulkReport {
@@ -3604,18 +4924,19 @@ struct StorBulkScreen: View {
                         )
                         ForEach(Array(badList.enumerated()), id: \.offset) { _, b in
                             Text("\(b.optString("item")) — \(b.optString("why"))")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.rose(dark))
                         }
                     }
                 }
+                .gmRise(2)
             }
 
             GCard {
                 VStack(alignment: .leading, spacing: 10) {
                     GField(text: $text, label: "Daftar email & password (maks. \(maxLines) baris)", multiline: true)
                     Text("Satu akun per baris: email lalu password, dipisah spasi, koma, atau |. Password minimal 8 karakter. Email yang sudah pernah disetor dan melebihi kuota akan dilewati.")
-                        .font(.system(size: 12))
+                        .font(GMFontLoader.shared.font(12))
                         .foregroundColor(GM.mute(dark))
                     GButton(
                         text: "Kirim Semua",
@@ -3629,6 +4950,7 @@ struct StorBulkScreen: View {
                     }
                 }
             }
+            .gmRise(3)
         }
     }
 }
@@ -3651,91 +4973,109 @@ struct HistoryScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HeroView(icon: "clock.arrow.circlepath", title: "Riwayat", sub: "Semua riwayat setoran dan penarikan saldo kamu.", tile: GM.tileIndigo(dark))
+                        .gmRise(0)
                     SegmentedView(options: ["Setoran Gmail", "Penarikan"], selected: $seg)
+                        .gmRise(1)
 
                     if let d = d {
-                        if seg == 0 {
-                            let subs = d.objs("submissions")
-                            if subs.isEmpty {
-                                GCard { EmptyStateView(icon: "envelope.fill", text: "Belum ada riwayat setoran.") }
-                            } else {
-                                ForEach(Array(subs.enumerated()), id: \.offset) { _, r in
-                                    GCard {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            SubmissionRowView(email: r.optString("email"), time: r.optString("time"), status: r.optString("status"))
-                                            if let reason = r.str("reason"), !reason.isEmpty {
-                                                Text("Alasan: \(reason)")
-                                                    .font(.system(size: 12))
-                                                    .foregroundColor(GM.rose(dark))
-                                                    .padding(.top, 2)
-                                            }
-                                            if let appeal = r.str("appeal"), !appeal.isEmpty {
-                                                Text("Banding: \(appeal)")
-                                                    .font(.system(size: 12))
-                                                    .foregroundColor(GM.tileAmber(dark).fg)
-                                            }
-                                            if r.optBool("can_appeal") {
-                                                Button("Ajukan banding") {
-                                                    appealMsg = ""
-                                                    appealForId = r.optInt("id")
+                        Group {
+                            if seg == 0 {
+                                let subs = d.objs("submissions")
+                                if subs.isEmpty {
+                                    GCard { EmptyStateView(icon: "envelope.fill", text: "Belum ada riwayat setoran.") }
+                                        .gmRise(2)
+                                } else {
+                                    ForEach(Array(subs.enumerated()), id: \.offset) { idx, r in
+                                        GCard {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                SubmissionRowView(email: r.optString("email"), time: r.optString("time"), status: r.optString("status"))
+                                                if let reason = r.str("reason"), !reason.isEmpty {
+                                                    Text("Alasan: \(reason)")
+                                                        .font(GMFontLoader.shared.font(12))
+                                                        .foregroundColor(GM.rose(dark))
+                                                        .padding(.top, 2)
                                                 }
-                                                .font(.system(size: 13, weight: .bold))
-                                                .foregroundColor(GM.brand(dark))
-                                                .padding(.top, 4)
+                                                if let appeal = r.str("appeal"), !appeal.isEmpty {
+                                                    Text("Banding: \(appeal)")
+                                                        .font(GMFontLoader.shared.font(12))
+                                                        .foregroundColor(GM.tileAmber(dark).fg)
+                                                }
+                                                if r.optBool("can_appeal") {
+                                                    Button("Ajukan banding") {
+                                                        appealMsg = ""
+                                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                                                            appealForId = r.optInt("id")
+                                                        }
+                                                    }
+                                                    .font(GMFontLoader.shared.font(13, weight: .bold))
+                                                    .foregroundColor(GM.brand(dark))
+                                                    .padding(.top, 4)
+                                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
+                                                }
                                             }
                                         }
+                                        .gmRise(min(idx, 6))
                                     }
                                 }
-                            }
-                        } else {
-                            let wds = d.objs("withdrawals")
-                            if wds.isEmpty {
-                                GCard { EmptyStateView(icon: "banknote.fill", text: "Belum ada penarikan.") }
                             } else {
-                                ForEach(Array(wds.enumerated()), id: \.offset) { _, r in
-                                    GCard {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            HStack(spacing: 12) {
-                                                TileView(icon: "banknote.fill", tile: GM.tileGreen(dark), size: 40)
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(r.optString("method"))
-                                                        .font(.system(size: 15, weight: .bold))
-                                                        .foregroundColor(GM.ink(dark))
-                                                    if !r.optString("account_name").isEmpty {
-                                                        Text("a.n. \(r.optString("account_name"))")
-                                                            .font(.system(size: 12))
+                                let wds = d.objs("withdrawals")
+                                if wds.isEmpty {
+                                    GCard { EmptyStateView(icon: "banknote.fill", text: "Belum ada penarikan.") }
+                                        .gmRise(2)
+                                } else {
+                                    ForEach(Array(wds.enumerated()), id: \.offset) { idx, r in
+                                        GCard {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                HStack(spacing: 12) {
+                                                    TileView(icon: "banknote.fill", tile: GM.tileGreen(dark), size: 40)
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(r.optString("method"))
+                                                            .font(GMFontLoader.shared.font(15, weight: .bold))
+                                                            .foregroundColor(GM.ink(dark))
+                                                        if !r.optString("account_name").isEmpty {
+                                                            Text("a.n. \(r.optString("account_name"))")
+                                                                .font(GMFontLoader.shared.font(12))
+                                                                .foregroundColor(GM.ink2(dark))
+                                                        }
+                                                        Text(r.optString("account"))
+                                                            .font(.system(size: 12, design: .monospaced))
                                                             .foregroundColor(GM.ink2(dark))
+                                                        Text(r.optString("time"))
+                                                            .font(GMFontLoader.shared.font(11))
+                                                            .foregroundColor(GM.mute(dark))
                                                     }
-                                                    Text(r.optString("account"))
-                                                        .font(.system(size: 12, design: .monospaced))
-                                                        .foregroundColor(GM.ink2(dark))
-                                                    Text(r.optString("time"))
-                                                        .font(.system(size: 11))
-                                                        .foregroundColor(GM.mute(dark))
+                                                    Spacer()
+                                                    VStack(alignment: .trailing, spacing: 4) {
+                                                        Text(formatRp(r.optInt64("amount")))
+                                                            .font(GMFontLoader.shared.font(15, weight: .heavy))
+                                                            .monospacedDigit()
+                                                            .foregroundColor(GM.ink(dark))
+                                                        StatusPill(status: r.optString("status"))
+                                                    }
                                                 }
-                                                Spacer()
-                                                VStack(alignment: .trailing, spacing: 4) {
-                                                    Text(formatRp(r.optInt64("amount")))
-                                                        .font(.system(size: 15, weight: .heavy))
-                                                        .foregroundColor(GM.ink(dark))
-                                                    StatusPill(status: r.optString("status"))
+                                                if let reason = r.str("reason"), !reason.isEmpty {
+                                                    Text("Alasan: \(reason)")
+                                                        .font(GMFontLoader.shared.font(12))
+                                                        .foregroundColor(GM.rose(dark))
                                                 }
-                                            }
-                                            if let reason = r.str("reason"), !reason.isEmpty {
-                                                Text("Alasan: \(reason)")
-                                                    .font(.system(size: 12))
-                                                    .foregroundColor(GM.rose(dark))
-                                            }
-                                            if let u = r.str("proof_url"), !u.isEmpty {
-                                                Button("Lihat bukti transfer") { proofURL = u }
-                                                    .font(.system(size: 13, weight: .bold))
+                                                if let u = r.str("proof_url"), !u.isEmpty {
+                                                    Button("Lihat bukti transfer") {
+                                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                                                            proofURL = u
+                                                        }
+                                                    }
+                                                    .font(GMFontLoader.shared.font(13, weight: .bold))
                                                     .foregroundColor(GM.brand(dark))
+                                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
+                                                }
                                             }
                                         }
+                                        .gmRise(min(idx, 6))
                                     }
                                 }
                             }
                         }
+                        .animation(.easeInOut(duration: 0.22), value: seg)
                     } else {
                         SkeletonList(count: 4)
                     }
@@ -3745,14 +5085,18 @@ struct HistoryScreen: View {
             }
 
             if let id = appealForId {
-                Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { appealForId = nil }
+                Color.black.opacity(0.5).ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.2)) { appealForId = nil }
+                    }
+                    .transition(.opacity)
                 GCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Ajukan banding")
-                            .font(.system(size: 18, weight: .heavy))
+                            .font(GMFontLoader.shared.font(18, weight: .heavy))
                             .foregroundColor(GM.ink(dark))
                         Text("Jelaskan kenapa setoran ini seharusnya diterima.")
-                            .font(.system(size: 13))
+                            .font(GMFontLoader.shared.font(13))
                             .foregroundColor(GM.mute(dark))
                         GField(
                             text: Binding(
@@ -3767,36 +5111,51 @@ struct HistoryScreen: View {
                             enabled: !vm.busy && appealMsg.trimmingCharacters(in: .whitespacesAndNewlines).count >= 5
                         ) {
                             vm.act("appeal", body: ["id": id, "message": appealMsg], refresh: ["history"], successTitle: "Banding terkirim") { _ in
-                                appealForId = nil
+                                withAnimation(.easeOut(duration: 0.2)) { appealForId = nil }
                             }
                         }
-                        Button("Batal") { appealForId = nil }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(GM.mute(dark))
-                            .frame(maxWidth: .infinity)
+                        Button("Batal") {
+                            GMHaptic.selection()
+                            withAnimation(.easeOut(duration: 0.2)) { appealForId = nil }
+                        }
+                        .font(GMFontLoader.shared.font(14, weight: .semibold))
+                        .foregroundColor(GM.mute(dark))
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(24)
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
 
             if let pUrl = proofURL {
-                Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { proofURL = nil }
+                Color.black.opacity(0.6).ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.2)) { proofURL = nil }
+                    }
+                    .transition(.opacity)
                 VStack(spacing: 10) {
                     AuthAsyncImage(urlString: pUrl, token: vm.authToken(), fallbackText: "Bukti", contentMode: .fit)
                         .frame(maxHeight: 420)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Button("Tutup") { proofURL = nil }
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(GM.brand(dark))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                    Button("Tutup") {
+                        GMHaptic.selection()
+                        withAnimation(.easeOut(duration: 0.2)) { proofURL = nil }
+                    }
+                    .font(GMFontLoader.shared.font(15, weight: .bold))
+                    .foregroundColor(GM.brand(dark))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 }
                 .padding(14)
                 .background(GM.card(dark))
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .shadow(color: Color.black.opacity(0.28), radius: 26, x: 0, y: 12)
                 .padding(24)
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.8), value: appealForId != nil)
+        .animation(.spring(response: 0.34, dampingFraction: 0.8), value: proofURL != nil)
     }
 }
 
@@ -3817,27 +5176,56 @@ struct WalletScreen: View {
                     let held = d.optInt64("held")
                     let kurang = max(0, minWd - bal)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Saldo utama")
-                            .font(.system(size: 13))
-                            .foregroundColor(.white.opacity(0.85))
-                        Text(formatRp(bal))
-                            .font(.system(size: 34, weight: .heavy))
-                            .foregroundColor(.white)
-                        let note = d.optString("note")
-                        if !note.isEmpty {
-                            Text("Proses penarikan: \(note)")
-                                .font(.system(size: 12))
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(GM.grad)
+                            .overlay(
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.white.opacity(0.11))
+                                        .frame(width: 210, height: 210)
+                                        .offset(x: 130, y: -70)
+                                    Circle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(width: 140, height: 140)
+                                        .offset(x: -130, y: 75)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1
+                                    )
+                            )
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Saldo utama")
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(.white.opacity(0.85))
+                            AnimatedCurrencyText(target: bal)
+                                .font(GMFontLoader.shared.font(34, weight: .heavy))
+                                .foregroundColor(.white)
+                            let note = d.optString("note")
+                            if !note.isEmpty {
+                                Text("Proses penarikan: \(note)")
+                                    .font(GMFontLoader.shared.font(12))
+                                    .foregroundColor(.white.opacity(0.85))
+                            }
                         }
+                        .padding(20)
                     }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(GM.grad)
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .shadow(color: GM.heroGlow(dark), radius: 18, x: 0, y: 10)
+                    .gmRise(0)
 
                     if let em = d.str("emergency"), !em.isEmpty {
                         NoticeView(text: em, tile: GM.tileRose(dark), icon: "exclamationmark.triangle.fill")
+                            .gmRise(1)
                     }
 
                     GCard {
@@ -3846,11 +5234,11 @@ struct WalletScreen: View {
                             if kurang > 0 {
                                 AnimBar(progress: minWd > 0 ? Double(bal) / Double(minWd) : 1.0)
                                 Text("Kurang \(formatRp(kurang)) lagi untuk bisa tarik saldo (minimal \(formatRp(minWd))).")
-                                    .font(.system(size: 13))
+                                    .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.ink2(dark))
                             } else {
                                 Text("Saldo sudah memenuhi minimal penarikan \(formatRp(minWd)).")
-                                    .font(.system(size: 13))
+                                    .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.ink2(dark))
                                 if held > 0 {
                                     NoticeView(
@@ -3863,6 +5251,7 @@ struct WalletScreen: View {
                             }
                         }
                     }
+                    .gmRise(1)
 
                     let refBal = d.optInt64("ref_balance")
                     if refBal > 0 {
@@ -3871,18 +5260,24 @@ struct WalletScreen: View {
                                 TileView(icon: "gift.fill", tile: GM.tileViolet(dark))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Saldo referral belum diklaim")
-                                        .font(.system(size: 12))
+                                        .font(GMFontLoader.shared.font(12))
                                         .foregroundColor(GM.mute(dark))
-                                    Text(formatRp(refBal))
-                                        .font(.system(size: 18, weight: .heavy))
+                                    AnimatedCurrencyText(target: refBal)
+                                        .font(GMFontLoader.shared.font(18, weight: .heavy))
                                         .foregroundColor(GM.ink(dark))
                                 }
                                 Spacer()
                                 Button("Klaim") { vm.open(.referral) }
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(GMFontLoader.shared.font(13, weight: .bold))
                                     .foregroundColor(GM.tileViolet(dark).fg)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(GM.tileViolet(dark).bg)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                             }
                         }
+                        .gmRise(2)
                     }
 
                     GCard {
@@ -3892,7 +5287,7 @@ struct WalletScreen: View {
                             if tx.isEmpty {
                                 EmptyStateView(icon: "doc.text.fill", text: "Belum ada mutasi saldo.")
                             } else {
-                                ForEach(Array(tx.enumerated()), id: \.offset) { _, t in
+                                ForEach(Array(tx.enumerated()), id: \.offset) { idx, t in
                                     let amt = t.optInt64("amount")
                                     let pair: (String, GMTile) = {
                                         switch t.optString("type") {
@@ -3907,24 +5302,27 @@ struct WalletScreen: View {
                                         TileView(icon: pair.0, tile: pair.1, size: 40)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(t.optString("detail"))
-                                                .font(.system(size: 14, weight: .semibold))
+                                                .font(GMFontLoader.shared.font(14, weight: .semibold))
                                                 .foregroundColor(GM.ink(dark))
                                             Text(t.optString("time"))
-                                                .font(.system(size: 11))
+                                                .font(GMFontLoader.shared.font(11))
                                                 .foregroundColor(GM.mute(dark))
                                         }
                                         Spacer()
                                         Text((amt >= 0 ? "+" : "−") + formatRp(abs(amt)))
-                                            .font(.system(size: 14, weight: .heavy))
+                                            .font(GMFontLoader.shared.font(14, weight: .heavy))
+                                            .monospacedDigit()
                                             .foregroundColor(amt >= 0 ? GM.green(dark) : GM.rose(dark))
                                     }
+                                    .gmRise(min(idx, 6))
                                 }
                             }
                         }
                     }
+                    .gmRise(3)
                 } else {
-                    SkeletonBlock(height: 130)
-                    SkeletonBlock(height: 120)
+                    SkeletonBlock(height: 130).gmRise(0)
+                    SkeletonBlock(height: 120).gmRise(1)
                     SkeletonList(count: 3, height: 64)
                 }
             }
@@ -3970,16 +5368,11 @@ private struct WithdrawSheet: View {
                         .font(.system(size: 13))
                         .foregroundColor(GM.mute(dark))
 
-                    Text("Metode")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(GM.ink2(dark))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(methods, id: \.self) { m in
-                                ChoiceChip(text: m, selected: method == m) { method = m }
-                            }
-                        }
-                    }
+                    GDropdownView(
+                        selection: $method,
+                        options: methods,
+                        label: "Bank / e-wallet tujuan"
+                    )
 
                     GField(
                         text: Binding(get: { accountName }, set: { accountName = String($0.prefix(100)) }),
@@ -4070,11 +5463,13 @@ struct ProfileScreen: View {
                                             .font(.system(size: 10))
                                             .foregroundColor(.white)
                                     }
-                                    .frame(width: 22, height: 22)
+                                    .frame(width: 24, height: 24)
+                                    .shadow(color: GM.brand(dark).opacity(0.35), radius: 5, x: 0, y: 2)
                                 }
                             }
                             .onChange(of: pickedAvatar) { item in
                                 guard let item = item else { return }
+                                GMHaptic.light()
                                 Task {
                                     if let data = try? await item.loadTransferable(type: Data.self) {
                                         vm.upload(ep: "staff.php", action: "avatar", fields: [:], fileField: "avatar", imageData: data, successTitle: "Foto profil diperbarui")
@@ -4085,27 +5480,29 @@ struct ProfileScreen: View {
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(u.optString("name", "-"))
-                                    .font(.system(size: 18, weight: .heavy))
+                                    .font(GMFontLoader.shared.font(18, weight: .heavy))
                                     .foregroundColor(GM.ink(dark))
                                 Text(u.optString("email"))
-                                    .font(.system(size: 13))
+                                    .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.mute(dark))
                                 Text(role.capitalized)
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(GMFontLoader.shared.font(12, weight: .bold))
                                     .foregroundColor(GM.brand(dark))
                             }
                             Spacer()
                         }
                     }
+                    .gmRise(0)
 
                     if role != "member" {
                         NoticeView(
                             text: "Akun staf: buka Panel Staf (ikon perisai di atas) untuk ACC setoran, withdraw, live chat, dan kelola.",
                             tile: GM.tileBlue(dark)
                         )
+                        .gmRise(1)
                     }
                 } else {
-                    SkeletonBlock(height: 100)
+                    SkeletonBlock(height: 100).gmRise(0)
                 }
 
                 GCard {
@@ -4136,19 +5533,22 @@ struct ProfileScreen: View {
 
                     MenuGridView(items: base + roleItem + extraItems)
                 }
+                .gmRise(2)
 
                 if let channel = h?.str("channel_url"), !channel.isEmpty {
                     GhostButton(text: "Buka Channel", color: GM.brand(dark)) {
                         if let u = URL(string: channel) { UIApplication.shared.open(u) }
                     }
+                    .gmRise(3)
                 }
 
                 GhostButton(text: "Keluar", color: GM.rose(dark), borderColor: GM.rose(dark)) {
                     confirmLogout = true
                 }
+                .gmRise(4)
 
                 Text("Versi \(GMConfig.versionName) (\(GMConfig.versionCode)) · BY: FAIZ_FAHMI_ID")
-                    .font(.system(size: 12))
+                    .font(GMFontLoader.shared.font(12))
                     .foregroundColor(GM.mute(dark))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -4184,42 +5584,171 @@ struct ProfileScreen: View {
 
 // MARK: - Member Sub-Screens
 
+private enum GMShareCardRenderer {
+    static func render(name: String, code: String, link: String) -> UIImage {
+        let size = CGSize(width: 1080, height: 560)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let colors = [UIColor(red: 0.16, green: 0.39, blue: 0.92, alpha: 1).cgColor,
+                          UIColor(red: 0.36, green: 0.28, blue: 0.87, alpha: 1).cgColor,
+                          UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.08).cgColor)
+            cg.fillEllipse(in: CGRect(x: 780, y: -120, width: 420, height: 420))
+            cg.fillEllipse(in: CGRect(x: -110, y: 310, width: 340, height: 340))
+
+            let cardRect = CGRect(x: 32, y: 32, width: size.width - 64, height: size.height - 64)
+            let borderPath = UIBezierPath(roundedRect: cardRect, cornerRadius: 36)
+            cg.setStrokeColor(UIColor.white.withAlphaComponent(0.24).cgColor)
+            cg.setLineWidth(2)
+            cg.addPath(borderPath.cgPath)
+            cg.strokePath()
+
+            let brandAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 28, weight: .heavy),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92)
+            ]
+            NSString(string: "GLITCH MAIL · INVITATION").draw(at: CGPoint(x: 72, y: 74), withAttributes: brandAttrs)
+
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Sahabat Glitch Mail" : name
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 44, weight: .bold),
+                .foregroundColor: UIColor.white
+            ]
+            NSString(string: "Undangan dari \(displayName)").draw(
+                in: CGRect(x: 72, y: 136, width: size.width - 144, height: 64),
+                withAttributes: titleAttrs
+            )
+
+            let subAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 24, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.86)
+            ]
+            NSString(string: "Gabung & stor akun Gmail dengan bayaran instan ke saldo kamu.").draw(
+                in: CGRect(x: 72, y: 204, width: size.width - 144, height: 70),
+                withAttributes: subAttrs
+            )
+
+            let boxRect = CGRect(x: 72, y: 298, width: size.width - 144, height: 112)
+            let boxPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 24)
+            cg.setFillColor(UIColor.white.withAlphaComponent(0.16).cgColor)
+            cg.addPath(boxPath.cgPath)
+            cg.fillPath()
+
+            let labelAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 18, weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.8)
+            ]
+            NSString(string: "KODE REFERRAL").draw(at: CGPoint(x: 100, y: 316), withAttributes: labelAttrs)
+
+            let codeAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedSystemFont(ofSize: 38, weight: .heavy),
+                .foregroundColor: UIColor.white
+            ]
+            NSString(string: code.isEmpty ? "GLITCH" : code).draw(at: CGPoint(x: 100, y: 344), withAttributes: codeAttrs)
+
+            let linkAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedSystemFont(ofSize: 20, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.86)
+            ]
+            NSString(string: link).draw(
+                in: CGRect(x: 72, y: 444, width: size.width - 144, height: 36),
+                withAttributes: linkAttrs
+            )
+        }
+    }
+}
+
+@MainActor
+private final class GMPhotoSaver: NSObject {
+    static let shared = GMPhotoSaver()
+    private var completion: (@MainActor (Bool) -> Void)?
+
+    func save(_ image: UIImage, completion: @escaping @MainActor (Bool) -> Void) {
+        self.completion = completion
+        UIImageWriteToSavedPhotosAlbum(image, self, #selector(done(_:didFinishSavingWithError:contextInfo:)), nil)
+    }
+
+    @objc nonisolated private func done(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
+        let ok = (error == nil)
+        Task { @MainActor [weak self] in
+            self?.completion?(ok)
+            self?.completion = nil
+        }
+    }
+}
+
 struct ReferralScreen: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: AppViewModel
     let onBack: () -> Void
-    @State private var shareText: String? = nil
+    @State private var shareItems: [Any]? = nil
 
     var body: some View {
         let dark = scheme == .dark
         let d = vm.data["referral"]
+        let userName = vm.home?.optObj("user")?.optString("name") ?? ""
 
         SubScaffold(title: "Referral", onBack: onBack) {
             if let d = d {
                 let pct = d.optInt("percent")
-                VStack(spacing: 8) {
-                    Image(systemName: "gift.fill")
-                        .font(.system(size: 40))
-                        .foregroundColor(.white)
-                    Text("PROGRAM REFERRAL REWARD")
-                        .font(.system(size: 18, weight: .heavy))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                    Text("Dapatkan \(pct)% bonus dari setoran pertama teman!")
-                        .font(.system(size: 13))
-                        .foregroundColor(.white.opacity(0.9))
-                        .multilineTextAlignment(.center)
+                let link = d.optString("link")
+                let shareMsg = d.optString("share_text").isEmpty ? link : d.optString("share_text")
+                let cardImage = GMShareCardRenderer.render(name: userName, code: d.optString("code"), link: link)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0x3A63E8), Color(hex: 0x8B5CF6)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            ZStack {
+                                Circle()
+                                    .fill(Color.white.opacity(0.11))
+                                    .frame(width: 190, height: 190)
+                                    .offset(x: 120, y: -70)
+                                Circle()
+                                    .fill(Color.white.opacity(0.08))
+                                    .frame(width: 130, height: 130)
+                                    .offset(x: -120, y: 70)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .stroke(Color.white.opacity(0.26), lineWidth: 1)
+                        )
+
+                    VStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.18))
+                                .frame(width: 68, height: 68)
+                            Image(systemName: "gift.fill")
+                                .font(.system(size: 34))
+                                .foregroundColor(.white)
+                        }
+                        Text("PROGRAM REFERRAL REWARD")
+                            .font(GMFontLoader.shared.font(18, weight: .heavy))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                        Text("Dapatkan \(pct)% bonus dari setoran pertama teman!")
+                            .font(GMFontLoader.shared.font(13))
+                            .foregroundColor(.white.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(22)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity)
-                .background(
-                    LinearGradient(
-                        colors: [Color(hex: 0x3A63E8), Color(hex: 0x8B5CF6)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .shadow(color: Color(hex: 0x8B5CF6).opacity(dark ? 0.35 : 0.25), radius: 18, x: 0, y: 10)
+                .gmRise(0)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 10) {
@@ -4228,18 +5757,19 @@ struct ReferralScreen: View {
                         ReferralStepRow(n: "3", title: "Bonus otomatis", text: "\(pct)% hasil stor pertama teman masuk ke saldo referral. Stor selanjutnya milik teman 100%.")
                     }
                 }
+                .gmRise(1)
 
                 let ref = d.optInt64("ref_balance")
                 GCard {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Saldo referral (belum diklaim)")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
-                        Text(formatRp(ref))
-                            .font(.system(size: 28, weight: .heavy))
+                        AnimatedCurrencyText(target: ref)
+                            .font(GMFontLoader.shared.font(28, weight: .heavy))
                             .foregroundColor(GM.ink(dark))
                         Text("Klaim untuk memasukkan ke saldo utama, baru bisa ditarik ke e-wallet.")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
                         GButton(
                             text: "Klaim ke Saldo Utama",
@@ -4251,26 +5781,27 @@ struct ReferralScreen: View {
                         .padding(.top, 6)
                     }
                 }
+                .gmRise(2)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Total bonus referral (sepanjang waktu)")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
-                        Text(formatRp(d.optInt64("total")))
-                            .font(.system(size: 22, weight: .heavy))
+                        AnimatedCurrencyText(target: d.optInt64("total"))
+                            .font(GMFontLoader.shared.font(22, weight: .heavy))
                             .foregroundColor(GM.tileViolet(dark).fg)
                         let paid = d.optInt("paid")
                         Text(paid > 0 ? "\(paid) teman sudah memberi bonus." : "Belum ada teman yang menyetor.")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
                     }
                 }
+                .gmRise(3)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 10) {
                         SectionTitle(text: "Link referral kamu")
-                        let link = d.optString("link")
                         Text(link)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(GM.ink2(dark))
@@ -4283,11 +5814,56 @@ struct ReferralScreen: View {
                                 copyToClipboard(link, vm: vm)
                             }
                             GhostButton(text: "Bagikan", color: GM.brand(dark)) {
-                                shareText = d.optString("share_text").isEmpty ? link : d.optString("share_text")
+                                shareItems = [shareMsg]
                             }
                         }
                     }
                 }
+                .gmRise(4)
+
+                GCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionTitle(text: "Kartu bagikan")
+                        Image(uiImage: cardImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .shadow(color: GM.cardShadow(dark), radius: 10, x: 0, y: 4)
+
+                        HStack(spacing: 10) {
+                            GButton(text: "WhatsApp", color: GM.green(dark)) {
+                                let q = shareMsg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                if let u = URL(string: "https://wa.me/?text=\(q)") {
+                                    UIApplication.shared.open(u)
+                                }
+                            }
+                            GhostButton(text: "Telegram", color: GM.brand(dark)) {
+                                let uEnc = link.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                let tEnc = "Ayo gabung Glitch Mail, setor Gmail dapat saldo!".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                if let u = URL(string: "https://t.me/share/url?url=\(uEnc)&text=\(tEnc)") {
+                                    UIApplication.shared.open(u)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            GhostButton(text: "Bagikan", color: GM.brand(dark)) {
+                                shareItems = [cardImage, shareMsg]
+                            }
+                            GhostButton(text: "Unduh gambar", color: GM.brand(dark)) {
+                                GMPhotoSaver.shared.save(cardImage) { ok in
+                                    if ok {
+                                        GMHaptic.notify(true)
+                                        vm.showToast("Gambar disimpan di Galeri Foto.")
+                                    } else {
+                                        shareItems = [cardImage, shareMsg]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .gmRise(5)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -4296,15 +5872,15 @@ struct ReferralScreen: View {
                         if friends.isEmpty {
                             EmptyStateView(icon: "person.2.fill", text: "Belum ada teman bergabung.")
                         } else {
-                            ForEach(Array(friends.enumerated()), id: \.offset) { _, f in
+                            ForEach(Array(friends.enumerated()), id: \.offset) { idx, f in
                                 HStack(spacing: 12) {
                                     AvatarView(name: f.optString("name"), url: nil, token: vm.authToken(), size: 40)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(f.optString("name"))
-                                            .font(.system(size: 14, weight: .semibold))
+                                            .font(GMFontLoader.shared.font(14, weight: .semibold))
                                             .foregroundColor(GM.ink(dark))
                                         Text("Bergabung \(f.optString("joined"))")
-                                            .font(.system(size: 11))
+                                            .font(GMFontLoader.shared.font(11))
                                             .foregroundColor(GM.mute(dark))
                                     }
                                     Spacer()
@@ -4312,7 +5888,8 @@ struct ReferralScreen: View {
                                         StatusPill(status: "pending")
                                     } else {
                                         Text("+\(formatRp(f.optInt64("bonus")))")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(GMFontLoader.shared.font(11, weight: .bold))
+                                            .monospacedDigit()
                                             .foregroundColor(GM.tileGreen(dark).fg)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 4)
@@ -4320,21 +5897,23 @@ struct ReferralScreen: View {
                                             .clipShape(Capsule())
                                     }
                                 }
+                                .gmRise(min(idx, 5))
                             }
                         }
                     }
                 }
+                .gmRise(5)
             } else {
-                SkeletonBlock(height: 200)
-                SkeletonBlock(height: 150)
+                SkeletonBlock(height: 200).gmRise(0)
+                SkeletonBlock(height: 150).gmRise(1)
             }
         }
         .sheet(isPresented: Binding(
-            get: { shareText != nil },
-            set: { if !$0 { shareText = nil } }
+            get: { shareItems != nil },
+            set: { if !$0 { shareItems = nil } }
         )) {
-            if let text = shareText {
-                ShareSheet(items: [text])
+            if let items = shareItems {
+                ShareSheet(items: items)
             }
         }
     }
@@ -4352,16 +5931,16 @@ private struct ReferralStepRow: View {
             ZStack {
                 Circle().fill(GM.tileViolet(dark).bg)
                 Text(n)
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(GMFontLoader.shared.font(14, weight: .heavy))
                     .foregroundColor(GM.tileViolet(dark).fg)
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(GMFontLoader.shared.font(14, weight: .bold))
                     .foregroundColor(GM.ink(dark))
                 Text(text)
-                    .font(.system(size: 12))
+                    .font(GMFontLoader.shared.font(12))
                     .foregroundColor(GM.mute(dark))
             }
         }
@@ -4381,8 +5960,10 @@ struct LeaderboardScreen: View {
 
         SubScaffold(title: "Leaderboard", onBack: onBack) {
             HeroView(icon: "trophy.fill", title: "Leaderboard", sub: "Penyetor dan referrer terbaik Glitch Mail.", tile: GM.tileRose(dark))
+                .gmRise(0)
 
             SegmentedView(options: ["Mingguan", "Bulanan", "Semua waktu"], selected: $idx)
+                .gmRise(1)
                 .onChange(of: idx) { newIdx in
                     vm.load("leaderboard", extra: "&p=\(keys[newIdx])")
                 }
@@ -4395,6 +5976,7 @@ struct LeaderboardScreen: View {
                         tile: GM.tileAmber(dark),
                         icon: "gift.fill"
                     )
+                    .gmRise(1)
                 }
 
                 let top = d.objs("top")
@@ -4402,7 +5984,7 @@ struct LeaderboardScreen: View {
                     VStack(alignment: .leading, spacing: 10) {
                         SectionTitle(text: "Top Penyetor Gmail")
                         Text(d.optString("period_note"))
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
 
                         if top.isEmpty {
@@ -4413,7 +5995,7 @@ struct LeaderboardScreen: View {
                                     .padding(.vertical, 6)
                             }
                             let rest = top.count >= 3 ? Array(top.dropFirst(3)) : top
-                            ForEach(Array(rest.enumerated()), id: \.offset) { _, r in
+                            ForEach(Array(rest.enumerated()), id: \.offset) { rowIdx, r in
                                 RankRowView(
                                     rank: r.optInt("rank"),
                                     name: r.optString("name"),
@@ -4423,10 +6005,12 @@ struct LeaderboardScreen: View {
                                     me: r.optBool("me"),
                                     level: r.str("level")
                                 )
+                                .gmRise(min(rowIdx, 6))
                             }
                         }
                     }
                 }
+                .gmRise(2)
 
                 let refs = d.objs("referrers")
                 GCard {
@@ -4435,7 +6019,7 @@ struct LeaderboardScreen: View {
                         if refs.isEmpty {
                             EmptyStateView(icon: "person.2.fill", text: "Belum ada referrer.")
                         } else {
-                            ForEach(Array(refs.enumerated()), id: \.offset) { _, r in
+                            ForEach(Array(refs.enumerated()), id: \.offset) { rowIdx, r in
                                 RankRowView(
                                     rank: r.optInt("rank"),
                                     name: r.optString("name"),
@@ -4445,10 +6029,12 @@ struct LeaderboardScreen: View {
                                     me: r.optBool("me"),
                                     level: nil
                                 )
+                                .gmRise(min(rowIdx, 6))
                             }
                         }
                     }
                 }
+                .gmRise(3)
             } else {
                 SkeletonList(count: 4, height: 70)
             }
@@ -4460,37 +6046,68 @@ private struct LeaderboardPodium: View {
     @Environment(\.colorScheme) private var scheme
     let top: [JObj]
     let token: String?
+    @State private var risen: Bool = false
 
     var body: some View {
         let dark = scheme == .dark
         let order = [top[1], top[0], top[2]]
-        let heights: [CGFloat] = [70, 100, 54]
-        let colors: [Color] = [Color(hex: 0x94A3B8), Color(hex: 0xF5B301), Color(hex: 0xD08040)]
+        let heights: [CGFloat] = [74, 108, 56]
+        let grads: [LinearGradient] = [GM.podiumSilver, GM.podiumGold, GM.podiumBronze]
 
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 10) {
             ForEach(0..<3, id: \.self) { i in
                 let r = order[i]
                 VStack(spacing: 5) {
-                    AvatarView(name: r.optString("name"), url: r.str("avatar_url"), token: token, size: i == 1 ? 56 : 46)
+                    if i == 1 {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(hex: 0xF59E0B))
+                            .offset(y: risen ? 0 : 6)
+                            .opacity(risen ? 1 : 0)
+                            .animation(.spring(response: 0.55, dampingFraction: 0.65).delay(0.24), value: risen)
+                    }
+
+                    AvatarView(name: r.optString("name"), url: r.str("avatar_url"), token: token, size: i == 1 ? 58 : 46)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: (i == 1 ? 58 : 46) / 3, style: .continuous)
+                                .stroke(i == 1 ? Color(hex: 0xF59E0B) : Color.clear, lineWidth: i == 1 ? 2.5 : 0)
+                        )
+                        .shadow(color: i == 1 ? Color(hex: 0xF59E0B).opacity(0.35) : Color.clear, radius: 8, x: 0, y: 3)
+
                     Text(r.optString("name"))
-                        .font(.system(size: 12, weight: .bold))
+                        .font(GMFontLoader.shared.font(12, weight: .bold))
                         .foregroundColor(GM.ink(dark))
                         .lineLimit(1)
-                    Text("\(r.optInt("count")) setoran")
-                        .font(.system(size: 11))
-                        .foregroundColor(GM.mute(dark))
-                    ZStack(alignment: .top) {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(colors[i])
-                            .frame(height: heights[i])
-                        Text("\(r.optInt("rank"))")
-                            .font(.system(size: 22, weight: .heavy))
-                            .foregroundColor(.white)
-                            .padding(.top, 8)
+                    HStack(spacing: 3) {
+                        AnimatedIntText(target: Int64(r.optInt("count")))
+                        Text("setoran")
+                    }
+                    .font(GMFontLoader.shared.font(11))
+                    .foregroundColor(GM.mute(dark))
+
+                    ZStack(alignment: .bottom) {
+                        Color.clear.frame(height: heights[i])
+                        ZStack(alignment: .top) {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(grads[i])
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .stroke(Color.white.opacity(0.32), lineWidth: 1)
+                                )
+                            Text("\(r.optInt("rank"))")
+                                .font(GMFontLoader.shared.font(22, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.top, 8)
+                        }
+                        .frame(height: risen ? heights[i] : 14)
+                        .animation(.spring(response: 0.68, dampingFraction: 0.76).delay(Double(i) * 0.12), value: risen)
                     }
                 }
                 .frame(maxWidth: .infinity)
             }
+        }
+        .onAppear {
+            risen = true
         }
     }
 }
@@ -4509,17 +6126,18 @@ private struct RankRowView: View {
         let dark = scheme == .dark
         HStack(spacing: 12) {
             Text("\(rank)")
-                .font(.system(size: 14, weight: .heavy))
+                .font(GMFontLoader.shared.font(14, weight: .heavy))
+                .monospacedDigit()
                 .foregroundColor(GM.mute(dark))
                 .frame(width: 26)
             AvatarView(name: name, url: avatar, token: token, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name + (me ? "  (kamu)" : ""))
-                    .font(.system(size: 14, weight: .bold))
+                    .font(GMFontLoader.shared.font(14, weight: .bold))
                     .foregroundColor(GM.ink(dark))
                 let parts = [level, sub].compactMap { $0 }.filter { !$0.isEmpty }
                 Text(parts.joined(separator: " · "))
-                    .font(.system(size: 11))
+                    .font(GMFontLoader.shared.font(11))
                     .foregroundColor(GM.mute(dark))
             }
             Spacer()
@@ -4543,15 +6161,16 @@ struct HargaScreen: View {
             if let d = d {
                 GCard {
                     VStack(spacing: 8) {
-                        TileView(icon: "tag.fill", tile: GM.tileAmber(dark), size: 60)
+                        TileView(icon: "tag.fill", tile: GM.tileAmber(dark), size: 62)
+                            .shadow(color: GM.tileAmber(dark).fg.opacity(dark ? 0.35 : 0.2), radius: 12, x: 0, y: 5)
                         Text("HARGA PER AKUN" + (d.optBool("level_on") ? " · LEVEL \(d.optString("level_name").uppercased())" : ""))
-                            .font(.system(size: 12, weight: .bold))
+                            .font(GMFontLoader.shared.font(12, weight: .bold))
                             .foregroundColor(GM.mute(dark))
-                        Text(formatRp(d.optInt64("price")))
-                            .font(.system(size: 36, weight: .heavy))
+                        AnimatedCurrencyText(target: d.optInt64("price"))
+                            .font(GMFontLoader.shared.font(36, weight: .heavy))
                             .foregroundColor(GM.brand(dark))
                         Text("Berapa pun jumlah setoranmu")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
                     }
                     .frame(maxWidth: .infinity)
@@ -4569,8 +6188,9 @@ struct HargaScreen: View {
                     GButton(text: "Stor Gmail Sekarang") { vm.selectTab(2) }
                         .padding(.top, 14)
                 }
+                .gmRise(0)
             } else {
-                SkeletonBlock(height: 220)
+                SkeletonBlock(height: 220).gmRise(0)
             }
         }
     }
@@ -4587,11 +6207,61 @@ private struct FactRowView: View {
                 .font(.system(size: 16))
                 .foregroundColor(GM.green(dark))
             Text(text)
-                .font(.system(size: 13))
+                .font(GMFontLoader.shared.font(13))
                 .foregroundColor(GM.ink2(dark))
             Spacer(minLength: 0)
         }
     }
+}
+
+private func ruleIcon(_ name: String) -> String {
+    switch name {
+    case "envelope": return "envelope.fill"
+    case "money-bill-wave": return "banknote.fill"
+    case "shield-halved": return "shield.lefthalf.filled"
+    case "triangle-exclamation": return "exclamationmark.triangle.fill"
+    case "ban": return "nosign"
+    case "clock": return "clock.fill"
+    case "check": return "checkmark.circle.fill"
+    case "user-group": return "person.2.fill"
+    case "gift": return "gift.fill"
+    case "headset": return "headphones"
+    case "lock": return "lock.fill"
+    case "star": return "star.fill"
+    case "wallet": return "wallet.pass.fill"
+    case "scroll": return "book.fill"
+    case "bullhorn": return "megaphone.fill"
+    default: return "info.circle.fill"
+    }
+}
+
+private func cleanRuleLine(_ raw: String) -> String {
+    var s = raw.replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
+    s = s.replacingOccurrences(of: "\u{00A0}", with: " ")
+    let invisibles: [Character] = [
+        "\u{200B}", "\u{200C}", "\u{200D}", "\u{200E}", "\u{200F}",
+        "\u{2028}", "\u{2029}", "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}", "\u{202F}",
+        "\u{2060}", "\u{2061}", "\u{2062}", "\u{2063}", "\u{2064}",
+        "\u{2800}", "\u{3164}", "\u{FEFF}", "\u{00AD}"
+    ]
+    s = String(s.filter { !invisibles.contains($0) })
+    s = s.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func boldRuleText(_ s: String, base: Color, bold: Color) -> Text {
+    let parts = s.components(separatedBy: "**")
+    let paired = parts.count % 2 == 1
+    var result = Text("")
+    for (i, part) in parts.enumerated() {
+        let isBold = paired && (i % 2 == 1)
+        let chunk = (!paired && i > 0) ? "**\(part)" : part
+        let piece = Text(chunk)
+            .font(GMFontLoader.shared.font(14, weight: isBold ? .heavy : .regular))
+            .foregroundColor(isBold ? bold : base)
+        result = result + piece
+    }
+    return result
 }
 
 struct RulesScreen: View {
@@ -4606,27 +6276,52 @@ struct RulesScreen: View {
         SubScaffold(title: "Rules", onBack: onBack) {
             if let d = d {
                 let rules = d.objs("rules")
-                if rules.isEmpty {
+                let validSections: [(idx: Int, title: String, icon: String, lines: [String])] = rules.enumerated().compactMap { idx, r in
+                    let raw = r.strs("rich").isEmpty ? r.strs("lines") : r.strs("rich")
+                    let cleaned = raw.map(cleanRuleLine).filter { !$0.isEmpty }
+                    guard !cleaned.isEmpty else { return nil }
+                    return (idx, r.optString("title"), r.optString("icon"), cleaned)
+                }
+
+                VStack(spacing: 8) {
+                    TileView(icon: "book.fill", tile: GM.tileSky(dark), size: 60)
+                    Text("Rules")
+                        .font(GMFontLoader.shared.font(24, weight: .heavy))
+                        .foregroundColor(GM.ink(dark))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 4)
+                .gmRise(0)
+
+                if validSections.isEmpty {
                     GCard { EmptyStateView(icon: "book.fill", text: "Rules belum diisi oleh Owner.") }
+                        .gmRise(1)
                 } else {
-                    ForEach(Array(rules.enumerated()), id: \.offset) { _, r in
+                    ForEach(Array(validSections.enumerated()), id: \.offset) { itemIdx, sec in
+                        let dot = (sec.idx % 2 == 0) ? GM.brand(dark) : GM.green(dark)
                         GCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(r.optString("title"))
-                                    .font(.system(size: 16, weight: .heavy))
-                                    .foregroundColor(GM.ink(dark))
-                                ForEach(r.strs("lines"), id: \.self) { line in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Text("•")
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundColor(GM.brand(dark))
-                                        Text(line)
-                                            .font(.system(size: 13))
-                                            .foregroundColor(GM.ink2(dark))
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: ruleIcon(sec.icon))
+                                        .font(.system(size: 18, weight: .bold))
+                                        .foregroundColor(dot)
+                                    Text(sec.title)
+                                        .font(GMFontLoader.shared.font(16, weight: .heavy))
+                                        .foregroundColor(GM.ink(dark))
+                                }
+                                ForEach(Array(sec.lines.enumerated()), id: \.offset) { _, line in
+                                    HStack(alignment: .top, spacing: 12) {
+                                        Circle()
+                                            .fill(dot)
+                                            .frame(width: 8, height: 8)
+                                            .padding(.top, 6)
+                                        boldRuleText(line, base: GM.ink2(dark), bold: GM.ink(dark))
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                             }
                         }
+                        .gmRise(min(itemIdx + 1, 6))
                     }
                 }
             } else {
@@ -4651,33 +6346,42 @@ struct FaqScreen: View {
                 let rows = d.objs("faq")
                 if rows.isEmpty {
                     GCard { EmptyStateView(icon: "questionmark.circle.fill", text: "FAQ belum diisi oleh Owner.") }
+                        .gmRise(0)
                 } else {
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, f in
                         GCard {
                             VStack(alignment: .leading, spacing: 8) {
                                 Button(action: {
-                                    withAnimation(.easeInOut(duration: 0.22)) {
+                                    GMHaptic.selection()
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
                                         openIdx = (openIdx == idx) ? -1 : idx
                                     }
                                 }) {
                                     HStack {
                                         Text(f.optString("q"))
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(GMFontLoader.shared.font(15, weight: .bold))
                                             .foregroundColor(GM.ink(dark))
                                             .multilineTextAlignment(.leading)
                                         Spacer()
                                         Image(systemName: "chevron.down")
-                                            .foregroundColor(GM.mute(dark))
+                                            .foregroundColor(openIdx == idx ? GM.brand(dark) : GM.mute(dark))
                                             .rotationEffect(.degrees(openIdx == idx ? 180 : 0))
                                     }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(GMPressableStyle(scale: 0.985, haptic: false))
                                 if openIdx == idx {
+                                    Rectangle()
+                                        .fill(GM.line(dark).opacity(0.6))
+                                        .frame(height: 1)
                                     Text(f.optString("a"))
-                                        .font(.system(size: 13))
+                                        .font(GMFontLoader.shared.font(13))
                                         .foregroundColor(GM.ink2(dark))
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
                                 }
                             }
                         }
+                        .gmRise(min(idx, 6))
                     }
                 }
             } else {
@@ -4702,6 +6406,7 @@ struct MisiScreen: View {
                 let streakOn = m.optBool("streak_on")
                 if !dailyOn && !streakOn {
                     GCard { EmptyStateView(icon: "target", text: "Belum ada misi aktif. Nantikan dari Owner!") }
+                        .gmRise(0)
                 }
                 if dailyOn {
                     let n = max(1, m.optInt("daily_n"))
@@ -4712,15 +6417,16 @@ struct MisiScreen: View {
                             HStack(spacing: 12) {
                                 TileView(icon: "calendar", tile: GM.tileBlue(dark), size: 40)
                                 Text("Misi harian")
-                                    .font(.system(size: 16, weight: .heavy))
+                                    .font(GMFontLoader.shared.font(16, weight: .heavy))
                                     .foregroundColor(GM.ink(dark))
                             }
                             Text("Dapatkan \(n) setoran disetujui hari ini → bonus \(formatRp(m.optInt64("daily_bonus")))")
-                                .font(.system(size: 13))
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(GM.ink2(dark))
                             AnimBar(progress: Double(today) / Double(n))
                             Text("\(today) / \(n) hari ini")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
+                                .monospacedDigit()
                                 .foregroundColor(GM.mute(dark))
                             GButton(
                                 text: done ? "Sudah diklaim hari ini" : "Klaim bonus",
@@ -4730,6 +6436,7 @@ struct MisiScreen: View {
                             }
                         }
                     }
+                    .gmRise(0)
                 }
                 if streakOn {
                     let days = max(1, m.optInt("streak_days"))
@@ -4741,15 +6448,15 @@ struct MisiScreen: View {
                             HStack(spacing: 12) {
                                 TileView(icon: "flame.fill", tile: GM.tileAmber(dark), size: 40)
                                 Text("Streak harian")
-                                    .font(.system(size: 16, weight: .heavy))
+                                    .font(GMFontLoader.shared.font(16, weight: .heavy))
                                     .foregroundColor(GM.ink(dark))
                             }
                             Text("Ada setoran disetujui \(days) hari berturut-turut → bonus \(formatRp(m.optInt64("streak_bonus")))")
-                                .font(.system(size: 13))
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(GM.ink2(dark))
                             AnimBar(progress: Double(cur) / Double(days))
                             Text("Streak kamu sekarang: \(streak) hari. Streak putus kalau satu hari tanpa setoran disetujui.")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.mute(dark))
                             GButton(
                                 text: m.optBool("streak_can") ? "Klaim bonus streak" : "Belum tercapai",
@@ -4759,6 +6466,7 @@ struct MisiScreen: View {
                             }
                         }
                     }
+                    .gmRise(1)
                 }
             } else {
                 SkeletonList(count: 2, height: 160)
@@ -4778,13 +6486,16 @@ struct AutoWdScreen: View {
 
         SubScaffold(title: "Tarik Terjadwal", onBack: onBack) {
             HeroView(icon: "calendar", title: "Tarik Terjadwal", sub: "Saldo otomatis diajukan tarik tiap tanggal pilihanmu.", tile: GM.tileGreen(dark))
+                .gmRise(0)
             if let d = d {
                 if !d.optBool("feature_on") {
                     NoticeView(text: "Fitur ini sedang dimatikan oleh Owner.", tile: GM.tileAmber(dark))
+                        .gmRise(1)
                 }
                 AutoWdFormView(vm: vm, d: d)
+                    .gmRise(2)
             } else {
-                SkeletonBlock(height: 300)
+                SkeletonBlock(height: 300).gmRise(1)
             }
         }
     }
@@ -4816,16 +6527,11 @@ private struct AutoWdFormView: View {
                         tile: GM.tileGreen(dark)
                     )
                 }
-                Text("Metode")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(GM.ink2(dark))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(methods, id: \.self) { m in
-                            ChoiceChip(text: m, selected: method == m) { method = m }
-                        }
-                    }
-                }
+                GDropdownView(
+                    selection: $method,
+                    options: methods,
+                    label: "Bank / e-wallet tujuan"
+                )
                 GField(
                     text: Binding(get: { accountName }, set: { accountName = String($0.prefix(100)) }),
                     label: "Atas nama (sesuai rekening / e-wallet)"
@@ -4869,10 +6575,11 @@ private struct AutoWdFormView: View {
                     Button("Matikan tarik terjadwal") {
                         vm.act("autowd_off", refresh: ["autowd"], successTitle: "Dimatikan")
                     }
-                    .font(.system(size: 14, weight: .bold))
+                    .font(GMFontLoader.shared.font(14, weight: .bold))
                     .foregroundColor(GM.rose(dark))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 4)
+                    .buttonStyle(GMPressableStyle(scale: 0.95, haptic: true))
                 }
             }
         }
@@ -4901,9 +6608,11 @@ struct VerifyEmailScreen: View {
 
         SubScaffold(title: "Verifikasi Email", onBack: onBack) {
             HeroView(icon: "envelope.badge.shield.half.filled", title: "Verifikasi Email", sub: d?.optString("email") ?? "", tile: GM.tileSky(dark))
+                .gmRise(0)
             if let d = d {
                 if d.optBool("verified") {
                     GCard { NoticeView(text: "Email kamu sudah terverifikasi.", tile: GM.tileGreen(dark)) }
+                        .gmRise(1)
                 } else {
                     GCard {
                         VStack(alignment: .leading, spacing: 12) {
@@ -4911,7 +6620,7 @@ struct VerifyEmailScreen: View {
                                 NoticeView(text: "Owner mewajibkan verifikasi email sebelum menarik saldo.", tile: GM.tileAmber(dark))
                             }
                             Text("Kami kirim kode 6 digit ke \(d.optString("email")). Cek juga folder spam.")
-                                .font(.system(size: 13))
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(GM.ink2(dark))
                             GButton(text: "Kirim kode ke email", enabled: !vm.busy) {
                                 vm.act("verify_send", successTitle: "Kode dikirim")
@@ -4928,9 +6637,10 @@ struct VerifyEmailScreen: View {
                             }
                         }
                     }
+                    .gmRise(1)
                 }
             } else {
-                SkeletonBlock(height: 180)
+                SkeletonBlock(height: 180).gmRise(1)
             }
         }
     }
@@ -4947,9 +6657,11 @@ struct TelegramScreen: View {
 
         SubScaffold(title: "Telegram", onBack: onBack) {
             HeroView(icon: "paperplane.fill", title: "Telegram", sub: "Terima kabar setoran & withdraw langsung di Telegram.", tile: GM.tileIndigo(dark))
+                .gmRise(0)
             if let d = d {
                 if !d.optBool("feature_on") {
                     GCard { NoticeView(text: "Fitur ini belum diaktifkan oleh Owner.", tile: GM.tileAmber(dark)) }
+                        .gmRise(1)
                 } else if d.optBool("linked") {
                     GCard {
                         VStack(spacing: 12) {
@@ -4959,17 +6671,18 @@ struct TelegramScreen: View {
                             }
                         }
                     }
+                    .gmRise(1)
                 } else {
                     GCard {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Tekan tombol, lalu di Telegram tekan Start.")
-                                .font(.system(size: 13))
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(GM.ink2(dark))
                             if let link = d.str("link"), let u = URL(string: link) {
                                 GButton(text: "Hubungkan Telegram") { UIApplication.shared.open(u) }
                             }
                             Text("Atau kirim manual ke bot:")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.mute(dark))
                             let cmd = "/start \(d.optString("code"))"
                             Text(cmd)
@@ -4981,19 +6694,22 @@ struct TelegramScreen: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             HStack(spacing: 16) {
                                 Button("Salin") { copyToClipboard(cmd, vm: vm) }
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(GMFontLoader.shared.font(14, weight: .bold))
                                     .foregroundColor(GM.brand(dark))
+                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                                 Button("Buat kode baru") {
                                     vm.act("tg_newcode", refresh: ["telegram"], successTitle: "Kode baru dibuat")
                                 }
-                                .font(.system(size: 14, weight: .bold))
+                                .font(GMFontLoader.shared.font(14, weight: .bold))
                                 .foregroundColor(GM.brand(dark))
+                                .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                             }
                         }
                     }
+                    .gmRise(1)
                 }
             } else {
-                SkeletonBlock(height: 180)
+                SkeletonBlock(height: 180).gmRise(1)
             }
         }
     }
@@ -5009,32 +6725,36 @@ struct NotifScreen: View {
         SubScaffold(title: "Notifikasi", onBack: onBack) {
             if vm.unread > 0 {
                 Button("Tandai semua dibaca") { vm.markAllRead() }
-                    .font(.system(size: 14, weight: .bold))
+                    .font(GMFontLoader.shared.font(14, weight: .bold))
                     .foregroundColor(GM.brand(dark))
+                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
+                    .gmRise(0)
             }
             if vm.notifs.isEmpty {
                 GCard { EmptyStateView(icon: "bell.fill", text: "Belum ada notifikasi.") }
+                    .gmRise(0)
             } else {
-                ForEach(vm.notifs) { n in
+                ForEach(Array(vm.notifs.enumerated()), id: \.element.id) { idx, n in
                     GCard {
                         HStack(alignment: .top, spacing: 12) {
                             TileView(icon: "bell.fill", tile: n.read ? GM.tileSlate(dark) : GM.tileBlue(dark), size: 40)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(n.title)
-                                    .font(.system(size: 15, weight: n.read ? .medium : .heavy))
+                                    .font(GMFontLoader.shared.font(15, weight: n.read ? .medium : .heavy))
                                     .foregroundColor(GM.ink(dark))
                                 if !n.body.isEmpty {
                                     Text(n.body)
-                                        .font(.system(size: 13))
+                                        .font(GMFontLoader.shared.font(13))
                                         .foregroundColor(GM.ink2(dark))
                                 }
                                 Text(n.time)
-                                    .font(.system(size: 11))
+                                    .font(GMFontLoader.shared.font(11))
                                     .foregroundColor(GM.mute(dark))
                             }
                             Spacer(minLength: 0)
                         }
                     }
+                    .gmRise(min(idx, 6))
                 }
             }
         }
@@ -5089,18 +6809,75 @@ private struct AudioBubbleView: View {
     let mine: Bool
     let token: String?
     @StateObject private var audio = AudioBubblePlayer()
+    @State private var pulse: Bool = false
 
     var body: some View {
         let fg: Color = mine ? .white : GM.brand(scheme == .dark)
-        Button(action: { audio.toggle(urlString: urlString, token: token) }) {
-            HStack(spacing: 6) {
-                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                    .foregroundColor(fg)
+        Button(action: {
+            GMHaptic.light()
+            audio.toggle(urlString: urlString, token: token)
+        }) {
+            HStack(spacing: 8) {
+                ZStack {
+                    if audio.isPlaying {
+                        Circle()
+                            .fill(fg.opacity(0.18))
+                            .frame(width: 26, height: 26)
+                            .scaleEffect(pulse ? 1.25 : 0.95)
+                            .opacity(pulse ? 0.35 : 0.85)
+                    }
+                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(fg)
+                }
+                .frame(width: 26, height: 26)
                 Text("Pesan suara · \(dur)s")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(GMFontLoader.shared.font(13, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundColor(fg)
             }
         }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: false))
+        .onChange(of: audio.isPlaying) { playing in
+            if playing {
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    pulse = false
+                }
+            }
+        }
+    }
+}
+
+private struct ChatBubbleShape: Shape {
+    let tl: CGFloat
+    let tr: CGFloat
+    let br: CGFloat
+    let bl: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = rect.width
+        let h = rect.height
+        let topL = min(min(tl, w / 2), h / 2)
+        let topR = min(min(tr, w / 2), h / 2)
+        let botR = min(min(br, w / 2), h / 2)
+        let botL = min(min(bl, w / 2), h / 2)
+
+        p.move(to: CGPoint(x: rect.minX + topL, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - topR, y: rect.minY))
+        p.addRelativeArc(center: CGPoint(x: rect.maxX - topR, y: rect.minY + topR), radius: topR, startAngle: .degrees(-90), delta: .degrees(90))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - botR))
+        p.addRelativeArc(center: CGPoint(x: rect.maxX - botR, y: rect.maxY - botR), radius: botR, startAngle: .degrees(0), delta: .degrees(90))
+        p.addLine(to: CGPoint(x: rect.minX + botL, y: rect.maxY))
+        p.addRelativeArc(center: CGPoint(x: rect.minX + botL, y: rect.maxY - botL), radius: botL, startAngle: .degrees(90), delta: .degrees(90))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topL))
+        p.addRelativeArc(center: CGPoint(x: rect.minX + topL, y: rect.minY + topL), radius: topL, startAngle: .degrees(180), delta: .degrees(90))
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -5116,7 +6893,7 @@ private struct ChatBubbleView: View {
             HStack {
                 Spacer()
                 Text(m.optString("body"))
-                    .font(.system(size: 11))
+                    .font(GMFontLoader.shared.font(11))
                     .foregroundColor(GM.mute(dark))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
@@ -5129,6 +6906,12 @@ private struct ChatBubbleView: View {
         } else {
             let mine = who == "me"
             let kind = m.optString("kind")
+            let bubbleShape = ChatBubbleShape(
+                tl: 18,
+                tr: 18,
+                br: mine ? 4 : 18,
+                bl: mine ? 18 : 4
+            )
             HStack(alignment: .bottom, spacing: 8) {
                 if mine { Spacer(minLength: 40) }
                 if !mine {
@@ -5147,7 +6930,7 @@ private struct ChatBubbleView: View {
                                 .padding(12)
                         } else {
                             Text(m.optString("body"))
-                                .font(.system(size: 14))
+                                .font(GMFontLoader.shared.font(14))
                                 .foregroundColor(mine ? .white : GM.ink(dark))
                                 .padding(12)
                         }
@@ -5157,10 +6940,15 @@ private struct ChatBubbleView: View {
                             if mine { GM.grad } else { GM.card(dark) }
                         }
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(bubbleShape)
+                    .overlay(
+                        bubbleShape
+                            .stroke(mine ? Color.white.opacity(0.18) : GM.line(dark), lineWidth: 1)
+                    )
+                    .shadow(color: mine ? GM.heroGlow(dark).opacity(0.55) : GM.cardShadow(dark), radius: 7, x: 0, y: 3)
 
                     Text(m.optString("t"))
-                        .font(.system(size: 10))
+                        .font(GMFontLoader.shared.font(10))
                         .foregroundColor(GM.mute(dark))
                         .padding(.horizontal, 4)
                 }
@@ -5223,34 +7011,41 @@ private struct ChatFrameView<MenuContent: View>: View {
     var body: some View {
         let dark = scheme == .dark
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(GM.ink(dark))
-                        .frame(width: 36, height: 36)
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Button(action: onBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(GM.ink(dark))
+                            .frame(width: 36, height: 36)
+                            .background(GM.bg(dark).opacity(0.7))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(GMPressableStyle(scale: 0.9, haptic: true))
+                    AvatarView(name: avatarName, url: avatarUrl, token: vm.authToken(), size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(GMFontLoader.shared.font(16, weight: .heavy))
+                            .foregroundColor(GM.ink(dark))
+                            .lineLimit(1)
+                        Text(sub)
+                            .font(GMFontLoader.shared.font(12))
+                            .foregroundColor(GM.mute(dark))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    menuContent
                 }
-                AvatarView(name: avatarName, url: avatarUrl, token: vm.authToken(), size: 40)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(GM.ink(dark))
-                        .lineLimit(1)
-                    Text(sub)
-                        .font(.system(size: 12))
-                        .foregroundColor(GM.mute(dark))
-                        .lineLimit(1)
-                }
-                Spacer()
-                menuContent
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .background(GM.card(dark))
 
             if let notice = notice, !notice.isEmpty {
                 NoticeView(text: notice, tile: GM.tileAmber(dark))
                     .padding(12)
+                    .gmRise(0)
             }
 
             ScrollViewReader { proxy in
@@ -5259,72 +7054,81 @@ private struct ChatFrameView<MenuContent: View>: View {
                         ForEach(Array(st.msgs.enumerated()), id: \.offset) { idx, m in
                             ChatBubbleView(vm: vm, m: m)
                                 .id(m.optInt64("id") != 0 ? Int(m.optInt64("id")) : idx)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
                     }
                     .padding(12)
+                    .animation(.easeOut(duration: 0.22), value: st.msgs.count)
                 }
                 .onChange(of: st.msgs.count) { _ in
                     if let last = st.msgs.last {
                         let targetId = Int(last.optInt64("id"))
-                        withAnimation {
+                        withAnimation(.easeOut(duration: 0.28)) {
                             proxy.scrollTo(targetId != 0 ? targetId : st.msgs.count - 1, anchor: .bottom)
                         }
                     }
                 }
             }
 
-            HStack(spacing: 8) {
-                PhotosPicker(selection: $pickedPhoto, matching: .images) {
-                    Image(systemName: "photo.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(inputEnabled ? GM.brand(dark) : GM.mute(dark))
-                        .frame(width: 38, height: 38)
-                }
-                .disabled(!inputEnabled)
-                .onChange(of: pickedPhoto) { item in
-                    guard let item = item else { return }
-                    Task {
-                        if let data = try? await item.loadTransferable(type: Data.self) {
-                            onImage(data)
+            VStack(spacing: 0) {
+                Rectangle().fill(GM.line(dark).opacity(0.8)).frame(height: 1)
+                HStack(spacing: 8) {
+                    PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(inputEnabled ? GM.brand(dark) : GM.mute(dark))
+                            .frame(width: 38, height: 38)
+                    }
+                    .disabled(!inputEnabled)
+                    .onChange(of: pickedPhoto) { item in
+                        guard let item = item else { return }
+                        GMHaptic.light()
+                        Task {
+                            if let data = try? await item.loadTransferable(type: Data.self) {
+                                onImage(data)
+                            }
+                            pickedPhoto = nil
                         }
-                        pickedPhoto = nil
                     }
-                }
 
-                TextField(hint, text: Binding(
-                    get: { inputText },
-                    set: { inputText = String($0.prefix(1000)) }
-                ))
-                .disabled(!inputEnabled)
-                .font(.system(size: 14))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(GM.bg(dark))
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(GM.line(dark), lineWidth: 1)
-                )
+                    TextField(hint, text: Binding(
+                        get: { inputText },
+                        set: { inputText = String($0.prefix(1000)) }
+                    ))
+                    .disabled(!inputEnabled)
+                    .font(GMFontLoader.shared.font(14))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(GM.bg(dark))
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(GM.line(dark), lineWidth: 1)
+                    )
 
-                let canSend = inputEnabled && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(action: {
-                    guard canSend else { return }
-                    let msg = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    inputText = ""
-                    onSend(msg)
-                }) {
-                    ZStack {
-                        Circle().fill(canSend ? AnyShapeStyle(GM.grad) : AnyShapeStyle(GM.line(dark)))
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
+                    let canSend = inputEnabled && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Button(action: {
+                        guard canSend else { return }
+                        let msg = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        inputText = ""
+                        onSend(msg)
+                    }) {
+                        ZStack {
+                            Circle().fill(canSend ? AnyShapeStyle(GM.grad) : AnyShapeStyle(GM.line(dark)))
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 44, height: 44)
+                        .shadow(color: canSend ? GM.heroGlow(dark) : Color.clear, radius: 8, x: 0, y: 4)
                     }
-                    .frame(width: 44, height: 44)
+                    .buttonStyle(GMPressableStyle(scale: 0.88, haptic: true))
+                    .disabled(!canSend)
+                    .animation(.easeInOut(duration: 0.18), value: canSend)
                 }
-                .disabled(!canSend)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .background(GM.card(dark))
         }
         .background(GM.bg(dark).ignoresSafeArea())
@@ -5491,13 +7295,15 @@ private struct PillBtn: View {
         let dark = scheme == .dark
         Button(action: action) {
             Text(text)
-                .font(.system(size: 12, weight: .bold))
+                .font(GMFontLoader.shared.font(12, weight: .bold))
                 .foregroundColor(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(enabled ? color : GM.line(dark))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: enabled ? color.opacity(dark ? 0.28 : 0.18) : Color.clear, radius: 5, x: 0, y: 2)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
         .disabled(!enabled)
     }
 }
@@ -5698,18 +7504,19 @@ struct StaffCardView: View {
                     TileView(icon: "shield.lefthalf.filled", tile: GM.tileIndigo(dark))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Panel Staf")
-                            .font(.system(size: 15, weight: .heavy))
+                            .font(GMFontLoader.shared.font(15, weight: .heavy))
                             .foregroundColor(GM.ink(dark))
                         Text(c == nil
                             ? "Ketuk untuk membuka"
                             : "\(c?.optInt("review") ?? 0) setoran · \(c?.optInt("withdrawals") ?? 0) withdraw · \(c?.optInt("chat_waiting") ?? 0) chat menunggu")
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
                     }
                     Spacer()
                     if vm.staffBadge > 0 {
                         Text("\(vm.staffBadge)")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(GMFontLoader.shared.font(12, weight: .bold))
+                            .monospacedDigit()
                             .foregroundColor(.white)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
@@ -5719,6 +7526,7 @@ struct StaffCardView: View {
                 }
             }
         }
+        .buttonStyle(GMPressableStyle(scale: 0.97, haptic: true))
     }
 }
 
@@ -5733,6 +7541,7 @@ struct StaffHubScreen: View {
 
         SubScaffold(title: "Panel Staf", onBack: onBack) {
             HeroView(icon: "shield.lefthalf.filled", title: "Panel Staf", sub: "Masuk sebagai \(vm.staffRole.capitalized)", tile: GM.tileIndigo(dark))
+                .gmRise(0)
 
             if let o = o {
                 let perms = o.strs("perms")
@@ -5760,12 +7569,14 @@ struct StaffHubScreen: View {
                         }
                     }
                 }
+                .gmRise(1)
 
                 GCard {
                     Text("Hari ini: \(t?.optInt("approved") ?? 0) setoran disetujui · \(t?.optInt("new_members") ?? 0) member baru · \(formatRp(t?.optInt64("paid") ?? 0)) dibayar")
-                        .font(.system(size: 13))
+                        .font(GMFontLoader.shared.font(13))
                         .foregroundColor(GM.ink2(dark))
                 }
+                .gmRise(2)
 
                 GCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -5797,9 +7608,10 @@ struct StaffHubScreen: View {
                         MenuGridView(items: items)
                     }
                 }
+                .gmRise(3)
             } else {
-                SkeletonBlock(height: 140)
-                SkeletonBlock(height: 200)
+                SkeletonBlock(height: 140).gmRise(1)
+                SkeletonBlock(height: 200).gmRise(2)
             }
         }
     }
@@ -5813,20 +7625,26 @@ private struct StatBoxView: View {
     let action: () -> Void
 
     var body: some View {
+        let dark = scheme == .dark
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(n)")
-                    .font(.system(size: 26, weight: .heavy))
+                AnimatedIntText(target: Int64(n))
+                    .font(GMFontLoader.shared.font(26, weight: .heavy))
                     .foregroundColor(tile.fg)
                 Text(label)
-                    .font(.system(size: 12))
-                    .foregroundColor(GM.ink2(scheme == .dark))
+                    .font(GMFontLoader.shared.font(12))
+                    .foregroundColor(GM.ink2(dark))
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tile.bg)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(tile.fg.opacity(dark ? 0.22 : 0.14), lineWidth: 1)
+            )
         }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
     }
 }
 
@@ -5915,7 +7733,7 @@ struct StaffReviewScreen: View {
                     )
                 }
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, r in
                     let id = r.optInt("id")
                     let isPending = r.optString("status") == "pending"
                     GCard {
@@ -5923,6 +7741,7 @@ struct StaffReviewScreen: View {
                             HStack(spacing: 8) {
                                 if isPending {
                                     Button(action: {
+                                        GMHaptic.selection()
                                         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
                                     }) {
                                         Image(systemName: selected.contains(id) ? "checkmark.square.fill" : "square")
@@ -5930,6 +7749,7 @@ struct StaffReviewScreen: View {
                                     }
                                 } else if d.optBool("can_delete") {
                                     Button(action: {
+                                        GMHaptic.selection()
                                         if delSel.contains(id) { delSel.remove(id) } else { delSel.insert(id) }
                                     }) {
                                         Image(systemName: delSel.contains(id) ? "checkmark.square.fill" : "square")
@@ -5938,11 +7758,11 @@ struct StaffReviewScreen: View {
                                 }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(r.optString("name"))
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(GMFontLoader.shared.font(14, weight: .bold))
                                         .foregroundColor(GM.ink(dark))
                                     let rev = r.str("reviewer").map { " · oleh \($0)" } ?? ""
                                     Text(r.optString("time") + rev)
-                                        .font(.system(size: 11))
+                                        .font(GMFontLoader.shared.font(11))
                                         .foregroundColor(GM.mute(dark))
                                 }
                                 Spacer()
@@ -5954,7 +7774,7 @@ struct StaffReviewScreen: View {
 
                             if let reason = r.str("reason"), !reason.isEmpty {
                                 Text("Alasan: \(reason)")
-                                    .font(.system(size: 12))
+                                    .font(GMFontLoader.shared.font(12))
                                     .foregroundColor(GM.rose(dark))
                             }
 
@@ -5976,6 +7796,7 @@ struct StaffReviewScreen: View {
                             }
                         }
                     }
+                    .gmRise(min(rowIdx, 6))
                 }
             } else {
                 SkeletonList(count: 4, height: 120)
@@ -6089,7 +7910,7 @@ struct StaffWdScreen: View {
                     )
                 }
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, r in
                     let id = r.optInt("id")
                     let ui = r.optString("ui")
                     let st = r.optString("status")
@@ -6100,6 +7921,7 @@ struct StaffWdScreen: View {
                             HStack(spacing: 10) {
                                 if d.optBool("can_delete") && (st == "paid" || st == "rejected") {
                                     Button(action: {
+                                        GMHaptic.selection()
                                         if delSel.contains(id) { delSel.remove(id) } else { delSel.insert(id) }
                                     }) {
                                         Image(systemName: delSel.contains(id) ? "checkmark.square.fill" : "square")
@@ -6109,17 +7931,18 @@ struct StaffWdScreen: View {
                                 TileView(icon: "wallet.pass.fill", tile: GM.tileGreen(dark), size: 40)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.optString("name"))
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(GMFontLoader.shared.font(14, weight: .bold))
                                         .foregroundColor(GM.ink(dark))
                                     let rev = r.str("reviewer").map { " · \($0)" } ?? ""
                                     Text(r.optString("time") + rev)
-                                        .font(.system(size: 11))
+                                        .font(GMFontLoader.shared.font(11))
                                         .foregroundColor(GM.mute(dark))
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 4) {
                                     Text(formatRp(r.optInt64("amount")))
-                                        .font(.system(size: 15, weight: .heavy))
+                                        .font(GMFontLoader.shared.font(15, weight: .heavy))
+                                        .monospacedDigit()
                                         .foregroundColor(GM.ink(dark))
                                     StatusPill(status: st)
                                 }
@@ -6132,35 +7955,36 @@ struct StaffWdScreen: View {
 
                             if r.optBool("needs_owner") {
                                 Text("Perlu persetujuan Owner")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(GMFontLoader.shared.font(12, weight: .bold))
                                     .foregroundColor(GM.tileAmber(dark).fg)
                             }
                             if r.optBool("two_step") {
                                 let app = r.str("approver").map { " (tahap 1: \($0))" } ?? ""
                                 Text("Nominal besar: perlu persetujuan 2 tahap\(app)")
-                                    .font(.system(size: 12))
+                                    .font(GMFontLoader.shared.font(12))
                                     .foregroundColor(GM.tileAmber(dark).fg)
                             }
                             if let reason = r.str("reason"), !reason.isEmpty {
                                 Text("Alasan: \(reason)")
-                                    .font(.system(size: 12))
+                                    .font(GMFontLoader.shared.font(12))
                                     .foregroundColor(GM.rose(dark))
                             }
                             if let pUrl = r.str("proof_url"), !pUrl.isEmpty {
                                 Button("Lihat bukti transfer") { proofView = pUrl }
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(GMFontLoader.shared.font(13, weight: .bold))
                                     .foregroundColor(GM.brand(dark))
+                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                             }
 
                             if isOpen {
                                 Group {
                                     if ui == "wait_owner" {
                                         Text("Menunggu persetujuan Owner.")
-                                            .font(.system(size: 12))
+                                            .font(GMFontLoader.shared.font(12))
                                             .foregroundColor(GM.mute(dark))
                                     } else if ui == "wait_other" {
                                         Text("Menunggu staf lain/Owner untuk membayar.")
-                                            .font(.system(size: 12))
+                                            .font(GMFontLoader.shared.font(12))
                                             .foregroundColor(GM.mute(dark))
                                     } else if ui == "approve1" {
                                         HStack(spacing: 8) {
@@ -6185,7 +8009,7 @@ struct StaffWdScreen: View {
                                                     }
                                                     PhotosPicker(selection: $pickedProof, matching: .images) {
                                                         Text(proofs[id] != nil ? "Bukti dipilih ✓" : "Pilih bukti")
-                                                            .font(.system(size: 12, weight: .bold))
+                                                            .font(GMFontLoader.shared.font(12, weight: .bold))
                                                             .foregroundColor(.white)
                                                             .padding(.horizontal, 14)
                                                             .padding(.vertical, 9)
@@ -6223,6 +8047,7 @@ struct StaffWdScreen: View {
                             }
                         }
                     }
+                    .gmRise(min(rowIdx, 6))
                 }
             } else {
                 SkeletonList(count: 3, height: 150)
@@ -6299,6 +8124,7 @@ struct StaffInboxScreen: View {
         SubScaffold(title: "Live Chat", onBack: onBack) {
             if let d = d {
                 NoticeView(text: "\(d.optInt("online")) staf online · maksimal \(d.optInt("max")) chat sekaligus per staf.", tile: GM.tileBlue(dark))
+                    .gmRise(0)
 
                 let waiting = d.objs("waiting")
                 let mine = d.objs("mine")
@@ -6307,31 +8133,36 @@ struct StaffInboxScreen: View {
                 SectionTitle(text: "Menunggu antrean (\(waiting.count))")
                 if waiting.isEmpty {
                     GCard { EmptyStateView(icon: "paperplane.fill", text: "Tidak ada antrean. Semua sudah ditangani.") }
+                        .gmRise(1)
                 } else {
-                    ForEach(Array(waiting.enumerated()), id: \.offset) { _, t in
+                    ForEach(Array(waiting.enumerated()), id: \.offset) { idx, t in
                         ThreadRowView(vm: vm, t: t, actionLabel: "Ambil", color: GM.brand(dark)) {
                             vm.staffClaim(id: t.optInt("id"), openAfter: true)
                         }
+                        .gmRise(min(idx + 1, 6))
                     }
                 }
 
                 SectionTitle(text: "Chat saya (\(mine.count))")
                 if mine.isEmpty {
                     GCard { EmptyStateView(icon: "paperplane.fill", text: "Belum ada chat yang kamu tangani.") }
+                        .gmRise(2)
                 } else {
-                    ForEach(Array(mine.enumerated()), id: \.offset) { _, t in
+                    ForEach(Array(mine.enumerated()), id: \.offset) { idx, t in
                         ThreadRowView(vm: vm, t: t, actionLabel: "Buka", color: GM.green(dark)) {
                             vm.openChatRoom(t.optInt("id"))
                         }
+                        .gmRise(min(idx + 2, 6))
                     }
                 }
 
                 if d.optBool("can_all") {
                     SectionTitle(text: "Ditangani staf lain (\(others.count))")
-                    ForEach(Array(others.enumerated()), id: \.offset) { _, t in
+                    ForEach(Array(others.enumerated()), id: \.offset) { idx, t in
                         ThreadRowView(vm: vm, t: t, actionLabel: "Ambil alih", color: GM.tileAmber(dark).fg) {
                             vm.staffClaim(id: t.optInt("id"), openAfter: true)
                         }
+                        .gmRise(min(idx + 3, 6))
                     }
                 }
             } else {
@@ -6490,24 +8321,24 @@ struct StaffAppealsScreen: View {
                 if pending.isEmpty {
                     GCard { EmptyStateView(icon: "scalemass.fill", text: "Tidak ada banding yang menunggu.") }
                 }
-                ForEach(Array(pending.enumerated()), id: \.offset) { _, a in
+                ForEach(Array(pending.enumerated()), id: \.offset) { rowIdx, a in
                     let id = a.optInt("id")
                     GCard {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(a.optString("name"))
-                                .font(.system(size: 15, weight: .bold))
+                                .font(GMFontLoader.shared.font(15, weight: .bold))
                                 .foregroundColor(GM.ink(dark))
                             CopyTextRow(vm: vm, text: a.optString("email"), label: "EMAIL")
                             let rejBy = a.str("rejected_by").map { " oleh \($0)" } ?? ""
                             let rejReason = a.str("reject_reason").map { ": \($0)" } ?? ""
                             Text("Ditolak\(rejBy)\(rejReason)")
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.rose(dark))
                             Text("“\(a.optString("message"))”")
-                                .font(.system(size: 13))
+                                .font(GMFontLoader.shared.font(13))
                                 .foregroundColor(GM.ink2(dark))
                             Text(a.optString("time"))
-                                .font(.system(size: 11))
+                                .font(GMFontLoader.shared.font(11))
                                 .foregroundColor(GM.mute(dark))
 
                             GField(
@@ -6527,6 +8358,7 @@ struct StaffAppealsScreen: View {
                             }
                         }
                     }
+                    .gmRise(min(rowIdx, 6))
                 }
                 if !done.isEmpty {
                     SectionTitle(text: "Sudah diputuskan")
@@ -6535,16 +8367,17 @@ struct StaffAppealsScreen: View {
                             ForEach(Array(done.enumerated()), id: \.offset) { _, a in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(a.optString("name")) · \(a.optString("email"))")
-                                        .font(.system(size: 13, weight: .semibold))
+                                        .font(GMFontLoader.shared.font(13, weight: .semibold))
                                         .foregroundColor(GM.ink(dark))
                                     let replyPart = a.str("reply").map { " — \($0)" } ?? ""
                                     Text((a.optBool("accepted") ? "Diterima" : "Ditolak") + replyPart + " · " + a.optString("time"))
-                                        .font(.system(size: 11))
+                                        .font(GMFontLoader.shared.font(11))
                                         .foregroundColor(GM.mute(dark))
                                 }
                             }
                         }
                     }
+                    .gmRise(3)
                 }
             } else {
                 SkeletonList(count: 3, height: 150)
@@ -6596,23 +8429,24 @@ struct StaffUsersScreen: View {
                 let rows = d.objs("rows")
                 if rows.isEmpty {
                     GCard { EmptyStateView(icon: "person.2.fill", text: "Pengguna tidak ditemukan.") }
+                        .gmRise(0)
                 } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, u in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, u in
                         Button(action: { selectedUser = u }) {
                             GCard {
                                 HStack(spacing: 12) {
                                     AvatarView(name: u.optString("name"), url: u.str("avatar_url"), token: vm.authToken(), size: 44)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(u.optString("name"))
-                                            .font(.system(size: 14, weight: .bold))
+                                            .font(GMFontLoader.shared.font(14, weight: .bold))
                                             .foregroundColor(GM.ink(dark))
                                             .lineLimit(1)
                                         Text(u.optString("email"))
-                                            .font(.system(size: 12))
+                                            .font(GMFontLoader.shared.font(12))
                                             .foregroundColor(GM.mute(dark))
                                             .lineLimit(1)
                                         Text("\(u.optString("role").capitalized) · \(formatRp(u.optInt64("balance"))) · referral \(formatRp(u.optInt64("ref_balance"))) · gabung \(u.optString("joined"))")
-                                            .font(.system(size: 11))
+                                            .font(GMFontLoader.shared.font(11))
                                             .foregroundColor(GM.ink2(dark))
                                             .multilineTextAlignment(.leading)
 
@@ -6640,6 +8474,8 @@ struct StaffUsersScreen: View {
                                 }
                             }
                         }
+                        .buttonStyle(GMPressableStyle(scale: 0.975, haptic: true))
+                        .gmRise(min(rowIdx, 6))
                     }
                 }
             } else {
@@ -6771,6 +8607,9 @@ private struct StaffUserDetailSheet: View {
                     allowedViews = u.strs("views")
                 }
             }
+            .onChange(of: u.optInt("id")) { _ in
+                allowedViews = u.strs("views")
+            }
         }
     }
 }
@@ -6795,14 +8634,15 @@ struct StaffAnnScreen: View {
                 let rows = d.objs("rows")
                 if rows.isEmpty {
                     GCard { EmptyStateView(icon: "megaphone.fill", text: "Belum ada pengumuman.") }
+                        .gmRise(0)
                 } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, a in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, a in
                         let id = a.optInt("id")
                         GCard {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(a.optString("title"))
-                                        .font(.system(size: 15, weight: .heavy))
+                                        .font(GMFontLoader.shared.font(15, weight: .heavy))
                                         .foregroundColor(GM.ink(dark))
                                     Spacer()
                                     Toggle("", isOn: Binding(
@@ -6812,24 +8652,27 @@ struct StaffAnnScreen: View {
                                     .labelsHidden()
                                 }
                                 Text(a.optString("message"))
-                                    .font(.system(size: 13))
+                                    .font(GMFontLoader.shared.font(13))
                                     .foregroundColor(GM.ink2(dark))
                                     .lineLimit(3)
                                 HStack(spacing: 16) {
                                     Button("Ubah") { editItem = a }
-                                        .font(.system(size: 13, weight: .bold))
+                                        .font(GMFontLoader.shared.font(13, weight: .bold))
                                         .foregroundColor(GM.brand(dark))
+                                        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                                     Button("Hapus") {
                                         confirmInfo = ("Hapus pengumuman ini?", {
                                             vm.sact("ann_act", body: ["action": "delete", "id": id], refresh: ["ann"])
                                         })
                                     }
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(GMFontLoader.shared.font(13, weight: .bold))
                                     .foregroundColor(GM.rose(dark))
+                                    .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                                 }
                                 .padding(.top, 4)
                             }
                         }
+                        .gmRise(min(rowIdx, 6))
                     }
                 }
             } else {
@@ -6963,8 +8806,9 @@ struct StaffBlacklistScreen: View {
                 let rows = d.objs("rows")
                 if rows.isEmpty {
                     GCard { EmptyStateView(icon: "nosign", text: "Daftar hitam kosong.") }
+                        .gmRise(1)
                 } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, r in
                         GCard {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -6973,17 +8817,19 @@ struct StaffBlacklistScreen: View {
                                         .foregroundColor(GM.ink(dark))
                                     let rs = r.optString("reason")
                                     Text((rs.isEmpty ? "-" : rs) + " · " + r.optString("time"))
-                                        .font(.system(size: 11))
+                                        .font(GMFontLoader.shared.font(11))
                                         .foregroundColor(GM.mute(dark))
                                 }
                                 Spacer()
                                 Button("Hapus") {
                                     vm.sact("blacklist_act", body: ["action": "remove", "id": r.optInt("id")], refresh: ["blacklist"])
                                 }
-                                .font(.system(size: 13, weight: .bold))
+                                .font(GMFontLoader.shared.font(13, weight: .bold))
                                 .foregroundColor(GM.rose(dark))
+                                .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
                             }
                         }
+                        .gmRise(min(rowIdx, 6))
                     }
                 }
             } else {
@@ -7022,24 +8868,26 @@ struct StaffAuditScreen: View {
                 let rows = d.objs("rows")
                 if rows.isEmpty {
                     GCard { EmptyStateView(icon: "clock.arrow.circlepath", text: "Belum ada log.") }
+                        .gmRise(0)
                 } else {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, r in
                         GCard {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(r.optString("action").replacingOccurrences(of: "_", with: " "))
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(GMFontLoader.shared.font(12, weight: .bold))
                                     .foregroundColor(GM.brand(dark))
                                 let detail = r.optString("detail")
                                 if !detail.isEmpty {
                                     Text(detail)
-                                        .font(.system(size: 13))
+                                        .font(GMFontLoader.shared.font(13))
                                         .foregroundColor(GM.ink2(dark))
                                 }
                                 Text("\(r.optString("who")) (\(r.optString("role"))) · \(r.optString("time"))")
-                                    .font(.system(size: 11))
+                                    .font(GMFontLoader.shared.font(11))
                                     .foregroundColor(GM.mute(dark))
                             }
                         }
+                        .gmRise(min(rowIdx, 6))
                     }
                     let pages = d.optInt("pages", 1)
                     if pages > 1 {
@@ -7093,23 +8941,30 @@ struct StaffStatsScreen: View {
                 ]
                 let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                         GCard {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.0)
-                                    .font(.system(size: 12))
+                                    .font(GMFontLoader.shared.font(12))
                                     .foregroundColor(GM.mute(dark))
-                                Text(item.2 ? formatRp(item.1) : "\(item.1)")
-                                    .font(.system(size: 17, weight: .heavy))
-                                    .foregroundColor(GM.ink(dark))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
+                                Group {
+                                    if item.2 {
+                                        AnimatedCurrencyText(target: item.1)
+                                    } else {
+                                        AnimatedIntText(target: item.1)
+                                    }
+                                }
+                                .font(GMFontLoader.shared.font(17, weight: .heavy))
+                                .foregroundColor(GM.ink(dark))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                             }
                         }
+                        .gmRise(min(idx, 8))
                     }
                 }
             } else {
-                SkeletonBlock(height: 300)
+                SkeletonBlock(height: 300).gmRise(0)
             }
         }
     }
@@ -7145,13 +9000,15 @@ private struct PBtn: View {
         }()
         Button(action: action) {
             Text(text)
-                .font(.system(size: 12, weight: .bold))
+                .font(GMFontLoader.shared.font(12, weight: .bold))
                 .foregroundColor(filled ? .white : GM.ink(dark))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(bg)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: filled ? bg.opacity(dark ? 0.25 : 0.16) : Color.clear, radius: 5, x: 0, y: 2)
         }
+        .buttonStyle(GMPressableStyle(scale: 0.94, haptic: true))
     }
 }
 
@@ -7250,13 +9107,14 @@ struct PanelScreen: View {
                     let blocks = page.objs("blocks")
                     ForEach(Array(blocks.enumerated()), id: \.offset) { idx, b in
                         PanelBlockView(vm: vm, ref: ref, b: b, verKey: "\(st)-\(blocks.count)", idx: idx, ask: ask)
+                            .gmRise(min(idx, 6))
                     }
                 } else if let err = err {
-                    NoticeView(text: err, tile: GM.tileRose(dark))
-                    GButton(text: "Coba lagi") { vm.loadPanel(ref) }
+                    NoticeView(text: err, tile: GM.tileRose(dark)).gmRise(0)
+                    GButton(text: "Coba lagi") { vm.loadPanel(ref) }.gmRise(1)
                 } else {
-                    SkeletonBlock(height: 110)
-                    SkeletonBlock(height: 220)
+                    SkeletonBlock(height: 110).gmRise(0)
+                    SkeletonBlock(height: 220).gmRise(1)
                 }
             }
             .alert("Konfirmasi", isPresented: Binding(
@@ -7296,11 +9154,11 @@ private struct PanelBlockView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             if !b.optString("label").isEmpty {
                                 Text(b.optString("label"))
-                                    .font(.system(size: 11))
+                                    .font(GMFontLoader.shared.font(11))
                                     .foregroundColor(GM.mute(dark))
                             }
                             Text(b.optString("title"))
-                                .font(.system(size: 17, weight: .heavy))
+                                .font(GMFontLoader.shared.font(17, weight: .heavy))
                                 .foregroundColor(GM.ink(dark))
                         }
                         Spacer()
@@ -7310,7 +9168,7 @@ private struct PanelBlockView: View {
                     }
                     if !b.optString("text").isEmpty {
                         Text(b.optString("text"))
-                            .font(.system(size: 12))
+                            .font(GMFontLoader.shared.font(12))
                             .foregroundColor(GM.mute(dark))
                     }
                 }
@@ -7323,15 +9181,15 @@ private struct PanelBlockView: View {
             case "notice": NoticeView(text: txt, tile: GM.tileBlue(dark))
             case "body":
                 Text(txt)
-                    .font(.system(size: 13))
+                    .font(GMFontLoader.shared.font(13))
                     .foregroundColor(GM.ink2(dark))
             case "muted":
                 Text(txt)
-                    .font(.system(size: 13))
+                    .font(GMFontLoader.shared.font(13))
                     .foregroundColor(GM.mute(dark))
             default:
                 Text(txt)
-                    .font(.system(size: 11.5))
+                    .font(GMFontLoader.shared.font(11.5))
                     .foregroundColor(GM.mute(dark))
             }
 
@@ -7353,11 +9211,11 @@ private struct PanelBlockView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(b.optString("label"))
-                            .font(.system(size: 14, weight: .bold))
+                            .font(GMFontLoader.shared.font(14, weight: .bold))
                             .foregroundColor(GM.ink(dark))
                         Spacer()
                         Text(b.optString("text"))
-                            .font(.system(size: 13))
+                            .font(GMFontLoader.shared.font(13))
                             .foregroundColor(GM.mute(dark))
                     }
                     let tone = b.optString("tone")
@@ -7450,7 +9308,7 @@ private struct PStatsView: View {
         let items = b.objs("items")
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         LazyVGrid(columns: columns, spacing: 10) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, s in
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, s in
                 let tone = s.optString("tone")
                 let tile: GMTile? = {
                     switch tone {
@@ -7466,10 +9324,11 @@ private struct PStatsView: View {
                 }) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(s.optString("label"))
-                            .font(.system(size: 11))
+                            .font(GMFontLoader.shared.font(11))
                             .foregroundColor(GM.mute(dark))
                         Text(s.optString("value"))
-                            .font(.system(size: 16, weight: .heavy))
+                            .font(GMFontLoader.shared.font(16, weight: .heavy))
+                            .monospacedDigit()
                             .foregroundColor(tile?.fg ?? GM.ink(dark))
                     }
                     .padding(14)
@@ -7478,10 +9337,13 @@ private struct PStatsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(tile?.fg ?? GM.line(dark), lineWidth: 1)
+                            .stroke(tile?.fg.opacity(dark ? 0.4 : 0.25) ?? GM.line(dark), lineWidth: 1)
                     )
+                    .shadow(color: GM.cardShadow(dark), radius: 8, x: 0, y: 4)
                 }
+                .buttonStyle(GMPressableStyle(scale: go.isEmpty ? 1.0 : 0.95, haptic: !go.isEmpty))
                 .disabled(go.isEmpty)
+                .gmRise(min(idx, 6))
             }
         }
     }
@@ -7543,18 +9405,23 @@ private struct PListItemView: View {
 
         VStack(alignment: .leading, spacing: 8) {
             Button(action: {
-                if edit != nil { isOpen.toggle() }
+                if edit != nil {
+                    GMHaptic.selection()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
+                        isOpen.toggle()
+                    }
+                }
             }) {
                 HStack(alignment: .top, spacing: 12) {
                     TileView(icon: faIcon(it.optString("icon")), tile: panelTone(it.optString("tone"), dark: dark), size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(it.optString("title"))
-                            .font(.system(size: 14, weight: .bold))
+                            .font(GMFontLoader.shared.font(14, weight: .bold))
                             .foregroundColor(GM.ink(dark))
                             .multilineTextAlignment(.leading)
                         if !it.optString("sub").isEmpty {
                             Text(it.optString("sub"))
-                                .font(.system(size: 12))
+                                .font(GMFontLoader.shared.font(12))
                                 .foregroundColor(GM.mute(dark))
                                 .multilineTextAlignment(.leading)
                         }
@@ -7564,11 +9431,14 @@ private struct PListItemView: View {
                         PillTagView(text: pill[0], tone: pill[1])
                     }
                     if edit != nil {
-                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                            .foregroundColor(GM.mute(dark))
+                        Image(systemName: "chevron.down")
+                            .foregroundColor(isOpen ? GM.brand(dark) : GM.mute(dark))
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
                     }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(GMPressableStyle(scale: edit == nil ? 1.0 : 0.985, haptic: false))
             .disabled(edit == nil)
 
             if !actions.isEmpty || dl != nil {
@@ -7601,6 +9471,7 @@ private struct PListItemView: View {
             if isOpen, let edit = edit {
                 PFormView(vm: vm, ref: ref, b: edit, verKey: verKey, formKey: "\(key)-edit", ask: ask, bare: true)
                     .padding(.top, 4)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 6)
@@ -7621,6 +9492,22 @@ private struct PFormView: View {
     @State private var loadedSignature: String = ""
 
     private var fields: [JObj] { b.objs("fields") }
+
+    private var fieldRows: [[JObj]] {
+        var rows: [[JObj]] = []
+        var i = 0
+        while i < fields.count {
+            let f = fields[i]
+            if f.optBool("half"), i + 1 < fields.count, fields[i + 1].optBool("half") {
+                rows.append([f, fields[i + 1]])
+                i += 2
+            } else {
+                rows.append([f])
+                i += 1
+            }
+        }
+        return rows
+    }
 
     private var signature: String {
         verKey + "|" + formKey + "|" + fields.map { "\($0.optString("k"))=\($0.optString("value"))" }.joined(separator: ";")
@@ -7685,8 +9572,17 @@ private struct PFormView: View {
                     .foregroundColor(GM.mute(dark))
             }
 
-            ForEach(Array(fields.enumerated()), id: \.offset) { _, f in
-                PFieldView(vm: vm, f: f, values: $values)
+            ForEach(Array(fieldRows.enumerated()), id: \.offset) { _, row in
+                if row.count == 2 {
+                    HStack(alignment: .top, spacing: 10) {
+                        PFieldView(vm: vm, f: row[0], values: $values)
+                            .frame(maxWidth: .infinity)
+                        PFieldView(vm: vm, f: row[1], values: $values)
+                            .frame(maxWidth: .infinity)
+                    }
+                } else if let f = row.first {
+                    PFieldView(vm: vm, f: f, values: $values)
+                }
             }
 
             let submitLabel = b.optString("submit")

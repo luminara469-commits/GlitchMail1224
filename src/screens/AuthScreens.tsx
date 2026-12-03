@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Gift, Lock, Mail, User } from 'lucide-react';
 import { GButton, GCard, GField, GhostButton, Notice } from '../components/Ui';
 import { useApp } from '../context/AppContext';
@@ -66,7 +66,32 @@ const AuthMessages: React.FC = () => {
 };
 
 const GoogleDividerButton: React.FC<{ label: string }> = ({ label }) => {
-  const { googleClientId, loginBusy, loginWithGoogle } = useApp();
+  const { googleClientId, isDark, loginBusy, loginWithGoogle, renderGoogleButton } = useApp();
+  const btnRef = useRef<HTMLDivElement | null>(null);
+  const [rendered, setRendered] = useState(false);
+
+  useEffect(() => {
+    if (!googleClientId || !btnRef.current) return;
+    let attempts = 0;
+    const tryRender = () => {
+      if (!btnRef.current) return true;
+      const ok = renderGoogleButton(btnRef.current, isDark);
+      if (ok) {
+        setRendered(true);
+        return true;
+      }
+      return false;
+    };
+    if (tryRender()) return;
+    const id = window.setInterval(() => {
+      attempts++;
+      if (tryRender() || attempts > 20) {
+        window.clearInterval(id);
+      }
+    }, 300);
+    return () => window.clearInterval(id);
+  }, [googleClientId, isDark, renderGoogleButton]);
+
   if (!googleClientId) return null;
   return (
     <>
@@ -75,12 +100,15 @@ const GoogleDividerButton: React.FC<{ label: string }> = ({ label }) => {
         <span className="text-xs text-[var(--gm-mute)]">atau</span>
         <div className="flex-1 h-px bg-[var(--gm-line)]" />
       </div>
-      <GhostButton disabled={loginBusy} onClick={loginWithGoogle}>
-        <span className="w-6 h-6 rounded-full bg-[var(--gm-card)] border border-[var(--gm-line)] flex items-center justify-center text-[#4285F4] font-extrabold text-sm">
-          G
-        </span>
-        <span>{label}</span>
-      </GhostButton>
+      <div ref={btnRef} className={rendered ? 'flex justify-center min-h-[44px]' : 'h-0 overflow-hidden opacity-0 pointer-events-none'} />
+      {!rendered && (
+        <GhostButton disabled={loginBusy} onClick={loginWithGoogle}>
+          <span className="w-6 h-6 rounded-full bg-[var(--gm-card)] border border-[var(--gm-line)] flex items-center justify-center text-[#4285F4] font-extrabold text-sm">
+            G
+          </span>
+          <span>{label}</span>
+        </GhostButton>
+      )}
     </>
   );
 };
