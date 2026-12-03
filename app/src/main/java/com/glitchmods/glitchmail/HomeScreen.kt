@@ -9,7 +9,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.draw.shadow
@@ -205,7 +204,7 @@ fun InfoRow(icon: ImageVector, c: Pair<Color, Color>, text: String) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Banners(items: List<JSONObject>) {
     if (items.isEmpty()) return

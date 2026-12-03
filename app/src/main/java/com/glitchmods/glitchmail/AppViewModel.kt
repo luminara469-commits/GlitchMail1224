@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.credentials.exceptions.GetCredentialCancellationException
@@ -127,8 +128,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Halaman aktif di layar masuk + email yang sedang diproses (daftar/lupa password) + pesan info. */
-    private val _authModeState = mutableStateOf(AuthMode.Login)
-    val authMode: AuthMode get() = _authModeState.value
+    private var _authMode by mutableStateOf(AuthMode.Login)
+    val authMode: AuthMode get() = _authMode
     var authEmail by mutableStateOf("")
         private set
 
@@ -148,7 +149,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingRef = c
         loginError = null
         authInfo = null
-        _authModeState.value = AuthMode.Register
+        _authMode = AuthMode.Register
     }
 
     private fun clearPendingRef() {
@@ -177,8 +178,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var dialog by mutableStateOf<DialogInfo?>(null)
         private set
-    private val _bulkReportState = mutableStateOf<JSONObject?>(null)
-    val bulkReport: JSONObject? get() = _bulkReportState.value
+    private var _bulkReport by mutableStateOf<JSONObject?>(null)
+    val bulkReport: JSONObject? get() = _bulkReport
 
     /* ---------- Panel staf/owner (halaman native dari JSON server) ---------- */
     val panelStack = mutableStateListOf<PanelRef>()
@@ -205,7 +206,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun authToken(): String? = store.token
     fun dismissDialog() { dialog = null }
-    fun setBulkReport(j: JSONObject?) { _bulkReportState.value = j }
+    fun setBulkReport(j: JSONObject?) { _bulkReport = j }
     fun showError(title: String, msg: String) { dialog = DialogInfo(title, msg, false) }
 
     init {
@@ -290,7 +291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         need2fa = false
         pendingGoogle = null
         dialog = null
-        _bulkReportState.value = null
+        _bulkReport = null
         loginError = message
         screen = Screen.Login
     }
@@ -429,7 +430,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- Daftar, verifikasi email, lupa password (API website) ---------- */
 
     fun setAuthMode(m: AuthMode) {
-        _authModeState.value = m
+        _authMode = m
         loginError = null
         authInfo = null
         need2fa = false
@@ -466,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.token = r.json.getString("token")
         need2fa = false
         pendingGoogle = null
-        _authModeState.value = AuthMode.Login
+        _authMode = AuthMode.Login
         clearPendingRef()
         enterApp()
         // Server menolak memasang kode referral (batas keamanan pendaftaran): beri tahu, akun tetap dibuat.
@@ -481,7 +482,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is ApiResult.Ok -> {
                 if (r.json.optBoolean("need_verify")) {
                     authEmail = email.trim().lowercase()
-                    _authModeState.value = AuthMode.Verify
+                    _authMode = AuthMode.Verify
                     authInfo = r.json.optString("message")
                 } else finishLogin(r)
             }
@@ -510,7 +511,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (val r = api.call("forgot.php", body, auth = false)) {
             is ApiResult.Ok -> {
                 authEmail = email.trim().lowercase()
-                _authModeState.value = AuthMode.ForgotReset
+                _authMode = AuthMode.ForgotReset
                 authInfo = r.json.optString("message")
             }
             else -> authFail(r)
@@ -538,7 +539,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val body = JSONObject().put("email", authEmail).put("action", "reset").put("code", code.trim()).put("password", password)
             when (val r = api.call("forgot.php", body, auth = false)) {
                 is ApiResult.Ok -> {
-                    _authModeState.value = AuthMode.Login
+                    _authMode = AuthMode.Login
                     authInfo = "Password berhasil diubah. Silakan masuk."
                 }
                 else -> authFail(r)
@@ -608,7 +609,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Route.AutoWd -> load("autowd")
             Route.Verify -> load("verify_status")
             Route.Referral -> load("referral")
-            Route.StorBulk -> { _bulkReportState.value = null; load("stor_info") }
+            Route.StorBulk -> { _bulkReport = null; load("stor_info") }
             Route.MemberChat -> memberChat.reset()
             Route.Staff -> sload("overview")
             Route.StaffReview -> sload("review", "&status=pending")
@@ -916,6 +917,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** True selama foto / pesan suara sedang diunggah (untuk indikator di layar chat). */
+    var chatUploading by mutableStateOf(false)
+        private set
+
     fun chatImage(staff: Boolean, uri: Uri) {
         viewModelScope.launch {
             val bytes = withContext(Dispatchers.IO) { try { readImageJpeg(getApplication(), uri, 1280) } catch (e: Exception) { null } }
@@ -925,7 +930,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val f = chatFields(staff, "upload")
             f["kind"] = "image"
-            chatResult(api.multipart("chat.php", f, "file", "foto.jpg", "image/jpeg", bytes), staff)
+            chatUploading = true
+            try {
+                chatResult(api.multipart("chat.php", f, "file", "foto.jpg", "image/jpeg", bytes), staff)
+            } finally {
+                chatUploading = false
+            }
+        }
+    }
+
+    /** Kirim pesan suara (VN) hasil rekaman: berkas .m4a + durasi dalam detik, sama dengan fitur VN di website. */
+    fun chatVoice(staff: Boolean, bytes: ByteArray, durSec: Int) {
+        viewModelScope.launch {
+            val f = chatFields(staff, "upload")
+            f["kind"] = "audio"
+            f["dur"] = durSec.toString()
+            chatUploading = true
+            try {
+                chatResult(api.multipart("chat.php", f, "file", "vn.m4a", "audio/mp4", bytes), staff)
+            } finally {
+                chatUploading = false
+            }
+        }
+    }
+
+    private var lastTypingAt = 0L
+
+    /** Beri tahu lawan bicara bahwa kita sedang mengetik (dibatasi sekali tiap 3 detik). */
+    fun chatTyping(staff: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTypingAt < 3000) return
+        lastTypingAt = now
+        viewModelScope.launch { api.form("chat.php", chatFields(staff, "typing")) }
+    }
+
+    /** Unduh pesan suara ke cache (butuh login) supaya bisa diputar, digeser, dan dipercepat. Null bila gagal. */
+    suspend fun chatAudioFile(msgId: Long): File? {
+        val dir = File(getApplication<Application>().cacheDir, "vn").apply { mkdirs() }
+        val f = File(dir, "m$msgId.audio")
+        if (f.exists() && f.length() > 0) return f
+        return when (val r = api.download("staff.php?a=chat_file&m=$msgId")) {
+            is DlResult.File -> withContext(Dispatchers.IO) {
+                try { f.writeBytes(r.bytes); f } catch (e: Exception) { null }
+            }
+            is DlResult.Fail -> null
         }
     }
 
