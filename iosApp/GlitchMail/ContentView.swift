@@ -1258,7 +1258,7 @@ final class AppViewModel: ObservableObject {
         unread = 0
         notifs.removeAll()
         store.lastNotifId = 0
-        UNUserNotificationCenter.current().setBadgeCount(0, withCompletionHandler: nil)
+        updateAppBadge(0)
         stack.removeAll()
         panelStack.removeAll()
         panelErr.removeAll()
@@ -1871,7 +1871,7 @@ final class AppViewModel: ObservableObject {
         notifs = list
         let unreadCount = ok.optInt("unread")
         unread = unreadCount
-        UNUserNotificationCenter.current().setBadgeCount(unreadCount, withCompletionHandler: nil)
+        updateAppBadge(unreadCount)
 
         let maxId = list.map(\.id).max() ?? 0
         let prevMax = store.lastNotifId
@@ -1906,6 +1906,15 @@ final class AppViewModel: ObservableObject {
             content.userInfo = ["url": url]
             let req = UNNotificationRequest(identifier: "gm_n_\(id)", content: content, trigger: nil)
             center.add(req, withCompletionHandler: nil)
+        }
+    }
+
+    private func updateAppBadge(_ count: Int) {
+        let safe = max(0, count)
+        if #available(iOS 17.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(safe, withCompletionHandler: nil)
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = safe
         }
     }
 
@@ -2312,8 +2321,8 @@ struct GMAuroraSheenModifier: ViewModifier {
                     let w = size.width
                     let h = size.height
                     let c1 = CGPoint(
-                        x: w * (0.28 + 0.34 * cos(a1)),
-                        y: h * (0.35 + 0.30 * sin(a1))
+                        x: w * CGFloat(0.28 + 0.34 * cos(a1)),
+                        y: h * CGFloat(0.35 + 0.30 * sin(a1))
                     )
                     let r1 = max(w, h) * 0.70
                     ctx.fill(
@@ -2326,8 +2335,8 @@ struct GMAuroraSheenModifier: ViewModifier {
                         )
                     )
                     let c2 = CGPoint(
-                        x: w * (0.72 + 0.30 * cos(a2)),
-                        y: h * (0.65 + 0.28 * sin(a2))
+                        x: w * CGFloat(0.72 + 0.30 * cos(a2)),
+                        y: h * CGFloat(0.65 + 0.28 * sin(a2))
                     )
                     let r2 = max(w, h) * 0.62
                     ctx.fill(
@@ -2360,19 +2369,19 @@ struct GMLuxAmbientView: View {
             Canvas { ctx, size in
                 let w = size.width
                 let h = size.height
-                let pBlue = CGPoint(x: w * (0.18 + 0.12 * cos(p1)), y: h * (0.14 + 0.08 * sin(p1)))
+                let pBlue = CGPoint(x: w * CGFloat(0.18 + 0.12 * cos(p1)), y: h * CGFloat(0.14 + 0.08 * sin(p1)))
                 let rBlue = w * 0.85
                 ctx.fill(
                     Path(ellipseIn: CGRect(x: pBlue.x - rBlue, y: pBlue.y - rBlue, width: rBlue * 2, height: rBlue * 2)),
                     with: .radialGradient(Gradient(colors: [Color(hex: 0x3B8BFF).opacity(k), .clear]), center: pBlue, startRadius: 0, endRadius: rBlue)
                 )
-                let pVio = CGPoint(x: w * (0.85 - 0.12 * sin(p2)), y: h * (0.48 + 0.10 * cos(p2)))
+                let pVio = CGPoint(x: w * CGFloat(0.85 - 0.12 * sin(p2)), y: h * CGFloat(0.48 + 0.10 * cos(p2)))
                 let rVio = w * 0.78
                 ctx.fill(
                     Path(ellipseIn: CGRect(x: pVio.x - rVio, y: pVio.y - rVio, width: rVio * 2, height: rVio * 2)),
                     with: .radialGradient(Gradient(colors: [Color(hex: 0x9B5CF6).opacity(k * 0.85), .clear]), center: pVio, startRadius: 0, endRadius: rVio)
                 )
-                let pGold = CGPoint(x: w * (0.35 + 0.15 * sin(p1)), y: h * 0.86)
+                let pGold = CGPoint(x: w * CGFloat(0.35 + 0.15 * sin(p1)), y: h * 0.86)
                 let rGold = w * 0.65
                 ctx.fill(
                     Path(ellipseIn: CGRect(x: pGold.x - rGold, y: pGold.y - rGold, width: rGold * 2, height: rGold * 2)),
@@ -3034,7 +3043,7 @@ struct AnimBar: View {
         let dark = scheme == .dark
         let clamped = min(1.0, max(0.0, progress))
         GeometryReader { geo in
-            let w = max(0, geo.size.width * animatedProgress)
+            let w = max(0, geo.size.width * CGFloat(animatedProgress))
             ZStack(alignment: .leading) {
                 Capsule().fill(GM.line(dark))
                 Group {
@@ -3331,7 +3340,7 @@ private struct SuccessBurstView: View {
                 Circle()
                     .fill(color.opacity(max(0, 1 - Double(p))))
                     .frame(width: max(2.5, 6.5 * (1 - p * 0.5)), height: max(2.5, 6.5 * (1 - p * 0.5)))
-                    .offset(x: cos(angle) * dist, y: sin(angle) * dist)
+                    .offset(x: CGFloat(cos(angle) * dist), y: CGFloat(sin(angle) * dist))
             }
         }
         .frame(width: 124, height: 124)
@@ -3717,7 +3726,7 @@ private struct LoadingOrbitalEmblemView: View {
                     )
                 )
                 .frame(width: 164, height: 164)
-                .scaleEffect(corePulse)
+                .scaleEffect(CGFloat(corePulse))
 
             ZStack {
                 Circle()
@@ -3984,8 +3993,8 @@ struct MaintPanelView: View {
                         let radB = 0.35
                         var cone = Path()
                         cone.move(to: .zero)
-                        cone.addLine(to: CGPoint(x: cos(radA) * r, y: sin(radA) * r))
-                        cone.addLine(to: CGPoint(x: cos(radB) * r, y: sin(radB) * r))
+                        cone.addLine(to: CGPoint(x: CGFloat(cos(radA)) * r, y: CGFloat(sin(radA)) * r))
+                        cone.addLine(to: CGPoint(x: CGFloat(cos(radB)) * r, y: CGFloat(sin(radB)) * r))
                         cone.closeSubpath()
                         layer.fill(
                             cone,
@@ -4012,10 +4021,10 @@ struct MaintPanelView: View {
 
                     for i in 0..<6 {
                         let p = (sparkT + Double(i) / 6.0).truncatingRemainder(dividingBy: 1.0)
-                        let sx = w * (0.14 + Double(i) * 0.14)
-                        let sy = h * (0.85 - p * 0.72)
+                        let sx = w * CGFloat(0.14 + Double(i) * 0.14)
+                        let sy = h * CGFloat(0.85 - p * 0.72)
                         let sa = sin(p * Double.pi) * 0.55
-                        let sr = 3.0 + Double(i % 3) * 1.5
+                        let sr = CGFloat(3.0 + Double(i % 3) * 1.5)
                         let c = (i % 2 == 0) ? Color(hex: 0xFDE68A).opacity(sa) : Color(hex: 0xFBBF24).opacity(sa * 0.8)
                         ctx.fill(Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2)), with: .color(c))
                     }
@@ -4023,10 +4032,10 @@ struct MaintPanelView: View {
                     let barY = h - 7.0
                     let barRect = CGRect(x: 24, y: barY, width: max(0, w - 48), height: 5)
                     if barRect.width > 0 {
-                        let shift = stripeP * 24.0
+                        let shift = CGFloat(stripeP * 24.0)
                         ctx.drawLayer { barLayer in
                             barLayer.clip(to: Path(roundedRect: barRect, cornerRadius: 3))
-                            var x = -24.0 + shift
+                            var x: CGFloat = -24.0 + shift
                             while x < w + 24.0 {
                                 var p = Path()
                                 p.move(to: CGPoint(x: x, y: barY + 5))
@@ -4088,7 +4097,7 @@ struct MaintPanelView: View {
                                         .foregroundColor(.white)
                                 )
                                 .rotationEffect(.degrees(wrenchDeg))
-                                .offset(y: wrenchY)
+                                .offset(y: CGFloat(wrenchY))
                                 .shadow(color: Color(hex: 0xF59E0B).opacity(0.45), radius: 10, x: 0, y: 4)
                         }
                         .frame(width: 140, height: 104)
@@ -4097,7 +4106,7 @@ struct MaintPanelView: View {
                             ZStack {
                                 Circle()
                                     .fill(Color(hex: 0xFDE68A).opacity(max(0, 0.55 - dotCycle * 0.55)))
-                                    .frame(width: 8 + dotCycle * 10, height: 8 + dotCycle * 10)
+                                    .frame(width: CGFloat(8.0 + dotCycle * 10.0), height: CGFloat(8.0 + dotCycle * 10.0))
                                 Circle()
                                     .fill(Color(hex: 0xFBBF24))
                                     .frame(width: 8, height: 8)
@@ -4794,13 +4803,13 @@ private struct RobotHeroView: View {
                 let orbitColors: [Color] = [Color(hex: 0xF6D06F), Color(hex: 0x60A5FA), Color(hex: 0xC084FC), Color(hex: 0x34D399)]
                 for i in 0..<4 {
                     let a = orbAngle + Double(i) * (Double.pi * 0.5)
-                    let px = cx + cos(a) * w * 0.36
-                    let py = h * 0.5 + sin(a) * h * 0.34
-                    let r = 3.5 + 1.5 * sin(a * 2.0)
+                    let px = cx + CGFloat(cos(a)) * w * 0.36
+                    let py = h * 0.5 + CGFloat(sin(a)) * h * 0.34
+                    let r = CGFloat(3.5 + 1.5 * sin(a * 2.0))
                     ctx.fill(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)), with: .color(orbitColors[i].opacity(0.85)))
                 }
 
-                ctx.translateBy(x: 0, y: floatY)
+                ctx.translateBy(x: 0, y: CGFloat(floatY))
 
                 let antBase = CGPoint(x: cx, y: h * 0.14)
                 let antTip = CGPoint(x: cx, y: h * 0.06)
@@ -4852,7 +4861,7 @@ private struct RobotHeroView: View {
                 let eyeDx = fw * 0.22
                 let eyeH: CGFloat = blink ? 2.5 : fh * 0.24
                 let eyeW = fh * 0.18
-                for sx in [-1.0, 1.0] {
+                for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
                     let ex = cx + sx * eyeDx
                     ctx.fill(
                         Path(roundedRect: CGRect(x: ex - eyeW / 2, y: eyeY - eyeH / 2, width: eyeW, height: eyeH), cornerRadius: eyeW / 2),
@@ -4876,13 +4885,13 @@ private struct RobotHeroView: View {
                 let bodyRect = CGRect(x: bx, y: by, width: bw, height: bh)
                 let bodyPath = Path(roundedRect: bodyRect, cornerRadius: 18)
 
-                for (side, ang) in [(-1.0, -waveRad * 0.45), (1.0, waveRad)] {
+                for (side, ang) in [(-1.0 as CGFloat, -waveRad * 0.45), (1.0 as CGFloat, waveRad)] {
                     ctx.drawLayer { layer in
                         let ax = side < 0 ? (bx + 2) : (bx + bw - 2)
                         let ay = by + bh * 0.25
                         let armLen = bh * 0.68
-                        let handX = ax + side * cos(ang) * armLen * 0.55
-                        let handY = ay + sin(ang - Double.pi * 0.35) * armLen * 0.65
+                        let handX = ax + side * CGFloat(cos(ang)) * armLen * 0.55
+                        let handY = ay + CGFloat(sin(ang - Double.pi * 0.35)) * armLen * 0.65
                         var armPath = Path()
                         armPath.move(to: CGPoint(x: ax, y: ay))
                         armPath.addLine(to: CGPoint(x: handX, y: handY))
@@ -4930,7 +4939,7 @@ private struct RobotHeroView: View {
                 let footW = bw * 0.26
                 let footH = h * 0.06
                 let fy = by + bh - 2
-                for sx in [-1.0, 1.0] {
+                for sx in [-1.0 as CGFloat, 1.0 as CGFloat] {
                     let fxPos = cx + sx * bw * 0.22 - footW / 2
                     ctx.fill(Path(roundedRect: CGRect(x: fxPos, y: fy, width: footW, height: footH), cornerRadius: 8), with: .color(Color(hex: 0x3B8BFF)))
                 }
@@ -5925,7 +5934,7 @@ private struct HomeBalanceCard: View {
                                 )
                             }
                             if sPhase < 0.36 {
-                                let t = sPhase / 0.36
+                                let t = CGFloat(sPhase / 0.36)
                                 let bandX = (t * 2.2 - 0.5) * w
                                 var band = Path()
                                 band.move(to: CGPoint(x: bandX - 40, y: 0))
@@ -7066,12 +7075,12 @@ private struct GiftHeroView: View {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .stroke(vio.opacity(max(0, 1.0 - p1) * 0.45), lineWidth: 2)
                             .frame(width: 62, height: 62)
-                            .scaleEffect(1.0 + p1 * 1.1)
+                            .scaleEffect(CGFloat(1.0 + p1 * 1.1))
 
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                             .stroke(GM.brand(dark).opacity(max(0, 1.0 - p2) * 0.40), lineWidth: 2)
                             .frame(width: 62, height: 62)
-                            .scaleEffect(1.0 + p2 * 1.1)
+                            .scaleEffect(CGFloat(1.0 + p2 * 1.1))
 
                         Image(systemName: "sparkle")
                             .font(.system(size: 16, weight: .bold))
@@ -7092,7 +7101,7 @@ private struct GiftHeroView: View {
 
                         TileView(icon: "gift.fill", tile: GM.tileViolet(dark), size: 62)
                             .rotationEffect(.degrees(sin(elapsed * Double.pi / 1.4) * 5.0))
-                            .offset(y: -4.0 + 4.0 * cos(elapsed * Double.pi / 1.4))
+                            .offset(y: CGFloat(-4.0 + 4.0 * cos(elapsed * Double.pi / 1.4)))
                     }
                 }
             }
@@ -8413,7 +8422,7 @@ final class VoiceRecorder: ObservableObject {
         case .undetermined:
             session.requestRecordPermission { [weak self] granted in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self = self else { return }
                     if granted {
                         if !self.start(onAutoMax: onAutoMax) {
                             onFail()
@@ -8565,7 +8574,7 @@ final class AudioBubblePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate
         guard !isLoading else { return }
         isLoading = true
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self = self else { return }
             guard let fileURL = await vm.chatAudioFile(msgId: msgId) else {
                 self.isLoading = false
                 vm.showToast("Pesan suara tidak bisa diunduh.")
@@ -8645,7 +8654,7 @@ final class AudioBubblePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let p = self.player, self.isPlaying else { return }
+                guard let self = self, let p = self.player, self.isPlaying else { return }
                 self.posMs = Int(p.currentTime * 1000)
             }
         }
@@ -8658,7 +8667,7 @@ final class AudioBubblePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate
 
     @objc nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self = self else { return }
             self.isPlaying = false
             self.posMs = 0
             self.player?.currentTime = 0
