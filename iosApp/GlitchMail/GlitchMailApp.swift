@@ -20,7 +20,21 @@ final class GlitchAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
                 }
             }
         }
+        application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalMinimum)
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        if let vm = viewModel {
+            Task { @MainActor in
+                vm.performBackgroundFetch(completion: completionHandler)
+            }
+        } else {
+            completionHandler(.noData)
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -35,7 +49,7 @@ final class GlitchAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound, .badge])
+        completionHandler([.banner, .list, .sound, .badge])
     }
 
     func userNotificationCenter(
@@ -55,6 +69,7 @@ final class GlitchAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
 
 @main
 struct GlitchMailApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor(GlitchAppDelegate.self) private var appDelegate
     @StateObject private var vm = AppViewModel()
 
@@ -64,6 +79,11 @@ struct GlitchMailApp: App {
                 .preferredColorScheme(vm.preferredScheme)
                 .onAppear {
                     appDelegate.viewModel = vm
+                }
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active {
+                        vm.refreshOnResume()
+                    }
                 }
                 .onOpenURL { url in
                     vm.handleIncomingURL(url)

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 import UIKit
 import CoreText
 import CryptoKit
+import UserNotifications
 
 // UNIVERSAL MOBILE APP FACTORY — GLITCH MAIL IOS NATIVE
 // BY: FAIZ_FAHMI_ID
@@ -508,6 +509,11 @@ final class GMStore {
                 defaults.removeObject(forKey: "gm_pending_ref")
             }
         }
+    }
+
+    var lastNotifId: Int64 {
+        get { Int64(defaults.integer(forKey: "gm_last_notif_id")) }
+        set { defaults.set(Int(newValue), forKey: "gm_last_notif_id") }
     }
 
     var deviceId: String {
@@ -1129,7 +1135,6 @@ final class AppViewModel: ObservableObject {
     private func startBackgroundMonitor() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
-            var tick = 0
             while !Task.isCancelled {
                 guard let self = self else { return }
                 let delayNs: UInt64 = {
@@ -1138,14 +1143,35 @@ final class AppViewModel: ObservableObject {
                 }()
                 try? await Task.sleep(nanoseconds: delayNs)
                 if Task.isCancelled { return }
-                tick += 1
                 await self.checkStatus(initial: false)
                 if case .main = self.screen {
                     self.refreshHome()
                     if self.isStaff { self.sload("overview") }
-                    if tick % 2 == 0 { self.loadNotifs() }
+                    _ = await self.fetchNotifsAndNotify()
                 }
             }
+        }
+    }
+
+    func refreshOnResume() {
+        guard case .main = screen, store.token != nil else { return }
+        refreshHome()
+        if isStaff { sload("overview") }
+        loadNotifs()
+    }
+
+    func performBackgroundFetch(completion: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard store.token != nil else {
+            completion(.noData)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self = self else {
+                completion(.noData)
+                return
+            }
+            let hasNew = await self.fetchNotifsAndNotify()
+            completion(hasNew ? .newData : .noData)
         }
     }
 
@@ -1231,6 +1257,8 @@ final class AppViewModel: ObservableObject {
         data.removeAll()
         unread = 0
         notifs.removeAll()
+        store.lastNotifId = 0
+        UNUserNotificationCenter.current().setBadgeCount(0, withCompletionHandler: nil)
         stack.removeAll()
         panelStack.removeAll()
         panelErr.removeAll()
@@ -1818,26 +1846,73 @@ final class AppViewModel: ObservableObject {
 
     func loadNotifs() {
         Task {
-            guard let ok = gate(await api.call("notifications.php")) else { return }
-            var list: [NotifItem] = []
-            for o in ok.objs("items") {
-                list.append(NotifItem(
-                    id: o.optInt64("id"),
-                    title: o.optString("title"),
-                    body: o.str("body") ?? "",
-                    time: o.optString("created_at"),
-                    read: o.optInt("is_read") == 1
-                ))
+            _ = await fetchNotifsAndNotify()
+        }
+    }
+
+    @discardableResult
+    private func fetchNotifsAndNotify() async -> Bool {
+        guard let ok = gate(await api.call("notifications.php")) else { return false }
+        var list: [NotifItem] = []
+        var urlsById: [Int64: String] = [:]
+        for o in ok.objs("items") {
+            let nid = o.optInt64("id")
+            list.append(NotifItem(
+                id: nid,
+                title: o.optString("title"),
+                body: o.str("body") ?? "",
+                time: o.optString("created_at"),
+                read: o.optInt("is_read") == 1
+            ))
+            if let u = o.str("url"), !u.isEmpty {
+                urlsById[nid] = u
             }
-            notifs = list
-            unread = ok.optInt("unread")
+        }
+        notifs = list
+        let unreadCount = ok.optInt("unread")
+        unread = unreadCount
+        UNUserNotificationCenter.current().setBadgeCount(unreadCount, withCompletionHandler: nil)
+
+        let maxId = list.map(\.id).max() ?? 0
+        let prevMax = store.lastNotifId
+        var notified = false
+        if prevMax <= 0 {
+            if maxId > 0 { store.lastNotifId = maxId }
+        } else if maxId > prevMax {
+            let fresh = list.filter { $0.id > prevMax && !$0.read }.prefix(3)
+            for item in fresh {
+                fireLocalBanner(
+                    id: item.id,
+                    title: item.title.isEmpty ? "Glitch Mail" : item.title,
+                    body: item.body,
+                    url: urlsById[item.id] ?? "notifs"
+                )
+                notified = true
+            }
+            store.lastNotifId = maxId
+        }
+        return notified
+    }
+
+    private func fireLocalBanner(id: Int64, title: String, body: String, url: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let st = settings.authorizationStatus
+            guard st == .authorized || st == .provisional || st == .ephemeral else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["url": url]
+            let req = UNNotificationRequest(identifier: "gm_n_\(id)", content: content, trigger: nil)
+            center.add(req, withCompletionHandler: nil)
         }
     }
 
     func markAllRead() {
         Task {
             _ = gate(await api.call("notifications.php", body: ["action": "read_all"]))
-            loadNotifs()
+            _ = await fetchNotifsAndNotify()
         }
     }
 
